@@ -21,3 +21,9 @@ export function customerName(name, category) {
     .replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
   return bottle ? `${bottle} (${type})` : name;
 }
+
+/**
+ * Make text a customer typed safe to show in a Discord message: no markdown tricks such as
+ * [masked links](…), headings or mentions — it just appears as the plain words they typed.
+ */
+export const mdSafe = text => String(text ?? '').replace(/([\\*_~`|>\[\]()#<@:-])/g, '\\$1').replace(/\s+/g, ' ').slice(0, 200);

@@ -357,7 +357,9 @@ $('#importCsv').onclick = run(async () => {
   const text = $('#csvText').value;
   if (!text.trim()) return toast('Paste or choose a CSV first', true);
   const r = await api('POST', '/api/products/import', text);
-  $('#importResult').textContent = `Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}. Columns used: ` +
+  $('#importResult').textContent = `Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}. ` +
+    (r.hideSkipped ? 'This file is much smaller than the catalog, so nothing was hidden (import the full sheet to retire discontinued items). '
+      : `Hid ${r.hidden} product(s) no longer on the sheet. `) + 'Columns used: ' +
     Object.entries(r.columns).map(([k, v]) => `${k} ← “${v}”`).join(', ');
   await loadCatalog(); toast('Catalog imported');
 });

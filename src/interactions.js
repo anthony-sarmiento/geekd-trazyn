@@ -5,7 +5,7 @@ import { waitUntil } from '@vercel/functions';
 import {
   q, one, openBatch, searchProducts, addCustomerItem, rememberCustomer, itemsForOrder,
 } from './db.js';
-import { customerName } from './names.js';
+import { customerName, mdSafe } from './names.js';
 import { editOriginal, deliverOutbox, GREEN, AMBER } from './discord.js';
 
 const STORE_TZ = process.env.STORE_TIMEZONE || 'America/New_York';
@@ -63,7 +63,9 @@ export function verifySignature(rawBody, signature, timestamp) {
       key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(process.env.DISCORD_PUBLIC_KEY, 'hex')]),
       format: 'der', type: 'spki',
     });
-    return crypto.verify(null, Buffer.concat([Buffer.from(timestamp || ''), rawBody]), publicKey, Buffer.from(signature || '', 'hex'));
+    // Reject stale requests so a captured interaction can't be replayed later.
+    if (!/^\d+$/.test(timestamp || '') || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+    return crypto.verify(null, Buffer.concat([Buffer.from(timestamp), rawBody]), publicKey, Buffer.from(signature || '', 'hex'));
   } catch { return false; }
 }
 
@@ -85,7 +87,7 @@ function allowedChannel(i) {
 }
 
 // Customers only ever see product names: no prices, no distributor short codes, paints as single bottles.
-const itemName = i => (i.product_id ? customerName(i.product_name, i.category) : i.request);
+const itemName = i => (i.product_id ? customerName(i.product_name, i.category) : mdSafe(i.request));
 const prodName = p => customerName(p.name, p.category);
 const itemLine = i => `▸ **${itemName(i)}** ×${i.qty}` +
   (i.out_of_stock ? ' — *out of stock, staff will update you*' : i.product_id ? '' : ' — *staff will confirm*');
@@ -135,7 +137,7 @@ async function interpret(value) {
 function confirmView(id, p) {
   const description = p.product
     ? `You are requesting: **${prodName(p.product)}** ×${p.qty}?`
-    : `You are requesting: **“${p.typed}”** ×${p.qty}?\n\n*This isn't on the GW list, so staff will check it before ordering.*`;
+    : `You are requesting: **“${mdSafe(p.typed)}”** ×${p.qty}?\n\n*This isn't on the GW list, so staff will check it before ordering.*`;
   return {
     content: '',
     embeds: [{ color: AMBER, title: '⟁ Confirm your request', description, footer: { text: `Pickup name: ${p.irlName} • expires in ${PENDING_MINUTES} minutes` } }],
@@ -334,6 +336,11 @@ async function onComponent(i) {
 /** Entry point: returns the JSON response for Discord. */
 export async function handleInteraction(i) {
   if (i.type === T.PING) return { type: R.PONG };
+  // Orders belong to a server. Refuse use from DMs or from the app installed on someone's own account.
+  if (!i.guild_id) {
+    if (i.type === T.AUTOCOMPLETE) return { type: R.AUTOCOMPLETE, data: { choices: [] } };
+    return reply('Canoptek Wraith only takes orders inside a server.');
+  }
   // Retry any DMs that couldn't be sent earlier, without slowing this response down.
   later(() => deliverOutbox());
   try {

@@ -139,11 +139,14 @@ export async function importCsv(text, columns) {
   const F = ['name', 'raw_name', 'code', 'price', 'retail', 'category', 'system', 'barcode', 'release'];
   const T = ['text', 'text', 'text', 'numeric', 'numeric', 'text', 'text', 'text', 'text'];
   const arrays = list => F.map(f => list.map(x => x[f] ?? null));
+  let hidden = 0, hideSkipped = false;
   await tx(async t => {
+    const kept = updates.map(x => x.id);
     for (let i = 0; i < inserts.length; i += 1000) {
       const chunk = inserts.slice(i, i + 1000);
-      await t.q(`INSERT INTO products (${F.join(',')})
-        SELECT * FROM unnest(${T.map((ty, j) => `$${j + 1}::${ty}[]`).join(',')})`, arrays(chunk));
+      const ids = await t.q(`INSERT INTO products (${F.join(',')})
+        SELECT * FROM unnest(${T.map((ty, j) => `$${j + 1}::${ty}[]`).join(',')}) RETURNING id`, arrays(chunk));
+      kept.push(...ids.map(r => r.id));
     }
     for (let i = 0; i < updates.length; i += 1000) {
       const chunk = updates.slice(i, i + 1000);
@@ -151,9 +154,16 @@ export async function importCsv(text, columns) {
         FROM unnest($1::int[], ${T.map((ty, j) => `$${j + 2}::${ty}[]`).join(',')}) AS u(id, ${F.join(',')})
         WHERE p.id = u.id`, [chunk.map(x => x.id), ...arrays(chunk)]);
     }
+    // Hide sheet products GW dropped (no longer orderable, but kept so old orders still show them).
+    // Products added by hand on the Catalog tab (no raw_name) are never hidden. If the new file is much
+    // smaller than the catalog it's probably a partial sheet, so nothing is hidden.
+    const { n: imported } = await t.one(`SELECT COUNT(*) AS n FROM products WHERE active AND raw_name IS NOT NULL`);
+    if (kept.length < imported * 0.5) hideSkipped = true;
+    else hidden = (await t.q(`UPDATE products SET active=FALSE
+      WHERE active AND raw_name IS NOT NULL AND NOT (id = ANY($1)) RETURNING id`, [kept])).length;
   });
   return {
-    added: inserts.length, updated: updates.length, skipped,
+    added: inserts.length, updated: updates.length, skipped, hidden, hideSkipped,
     columns: Object.fromEntries(Object.entries(cols).map(([k, i]) => [k, header[i]])),
   };
 }

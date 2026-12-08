@@ -9,7 +9,8 @@ if (!file) { console.error('Usage: npm run import -- "path/to/sheet.csv"'); proc
 try {
   await setupSchema();
   const r = await importCsv(fs.readFileSync(file, 'utf8'));
-  console.log(`Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}.`);
+  console.log(`Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}. ` +
+    (r.hideSkipped ? 'File is much smaller than the catalog, so nothing was hidden.' : `Hid ${r.hidden} product(s) no longer on the sheet.`));
   console.log('Columns used:', r.columns);
 } catch (e) {
   console.error('Import failed:', e.message);

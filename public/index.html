@@ -118,7 +118,7 @@
     <div class="panel">
       <div class="panel-head"><h2>Import the GW Trade Range Sheet</h2></div>
       <p class="hint">Open the weekly sheet in Google Sheets → <i>File → Download → Comma-separated values (.csv)</i> and choose it below (or select all and paste).
-        Columns are found by header — <b>Short Code</b>, <b>Description</b>, <b>US/$ Trade</b>, <b>US/$ Retail</b>, <b>Race</b>. Re-importing updates prices by short code; existing orders are untouched.</p>
+        Columns are found by header — <b>Short Code</b>, <b>Description</b>, <b>US/$ Trade</b>, <b>US/$ Retail</b>, <b>Race</b>. Re-importing updates prices by short code and hides anything GW dropped from the sheet. Sealed orders keep the prices they were ordered at.</p>
       <div class="row" style="margin-bottom:.6rem"><input type="file" id="csvFile" accept=".csv,.tsv,.txt"></div>
       <textarea id="csvText" placeholder="Short Code&#9;Description&#9;US/$ Retail&#9;US/$ Trade&#10;49-06&#9;NECRONS: NECRON WARRIORS&#9;55.00&#9;30.25"></textarea>
       <div class="row" style="margin-top:.6rem"><button class="primary" id="importCsv">Import</button><span id="importResult" class="hint"></span></div>

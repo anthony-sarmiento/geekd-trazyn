@@ -6,18 +6,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { q, one, tx, openBatch, ordersWhere, storeLinesForBatch, searchProducts, addCustomerItem, invalidateCatalog } from './db.js';
 import { importCsv } from './catalog.js';
-import { customerName } from './names.js';
+import { customerName, mdSafe } from './names.js';
 import { handleInteraction, verifySignature, later } from './interactions.js';
 import { deliverOutbox } from './discord.js';
 import { ownerDoc, distributorDoc, staffDoc } from './docs.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const ASSETS = path.join(PUBLIC, 'assets'); // css, icons, small scripts — public (Vercel serves these directly)
 const COOKIE = 'wraith_session';
 const secret = () => {
   if (!process.env.SESSION_SECRET) throw new Error('SESSION_SECRET is not set');
   return process.env.SESSION_SECRET;
 };
-const sign = v => crypto.createHmac('sha256', secret()).update(v).digest('hex');
+// Sessions are tied to the current password: changing ADMIN_PASSWORD logs every browser out.
+const sign = v => crypto.createHmac('sha256', secret()).update(`${v}:${process.env.ADMIN_PASSWORD || ''}`).digest('hex');
 
 function readCookie(req, name) {
   const m = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(name + '='));
@@ -67,6 +69,22 @@ async function withDmFailures(orders) {
 
 export const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', true); // Vercel's proxy sets X-Forwarded-For; needed for per-IP login limits
+
+// Browser security headers. No inline scripts anywhere, so scripts are locked to this site.
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:",
+  "connect-src 'self'", "font-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (!req.path.startsWith('/assets') && !/\.(css|svg|js)$/.test(req.path)) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 // ---- Discord interactions endpoint (the bot). Must read the raw body to check Discord's signature. ----
 app.post('/interactions', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
@@ -81,8 +99,19 @@ app.use(express.text({ limit: '4mb', type: 'text/*' }));
 
 // ---- auth ----
 app.get('/login', (req, res) => res.sendFile(path.join(PUBLIC, 'login.html')));
-app.post('/login', express.urlencoded({ extended: false }), (req, res) => {
-  if (!passwordOk(req.body?.password)) return res.redirect('/login?bad=1');
+// Brute-force protection (kept in the database, since each Vercel request may be a fresh instance):
+// 10 wrong passwords from one address, or 100 from everywhere, in 15 minutes locks login for a while.
+const LOGIN_WINDOW = "now() - interval '15 minutes'";
+app.post('/login', express.urlencoded({ extended: false }), async (req, res) => {
+  const ip = String(req.get('x-real-ip') || req.ip || 'unknown').slice(0, 64); // Vercel sets x-real-ip itself
+  const r = await one(`SELECT COUNT(*) FILTER (WHERE ip=$1) AS mine, COUNT(*) AS everyone FROM login_failures WHERE at > ${LOGIN_WINDOW}`, [ip]);
+  if (r.mine >= 10 || r.everyone >= 100) return res.redirect('/login?locked=1');
+  if (!passwordOk(req.body?.password)) {
+    await q(`INSERT INTO login_failures (ip) VALUES ($1)`, [ip]);
+    await q(`DELETE FROM login_failures WHERE at < now() - interval '1 day'`);
+    return res.redirect('/login?bad=1');
+  }
+  await q(`DELETE FROM login_failures WHERE ip=$1`, [ip]);
   const exp = String(Date.now() + 30 * 24 * 3600 * 1000);
   const secure = process.env.VERCEL ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${exp}.${sign(exp)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 24 * 3600}${secure}`);
@@ -90,13 +119,23 @@ app.post('/login', express.urlencoded({ extended: false }), (req, res) => {
 });
 app.get('/logout', (req, res) => { res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; Max-Age=0`); res.redirect('/login'); });
 
-const PUBLIC_ASSETS = /^\/(style|doc)\.css$|^\/favicon\.svg$/;
+app.use(express.static(ASSETS)); // locally; on Vercel these are served before the app is reached
 app.use((req, res, next) => {
-  if (PUBLIC_ASSETS.test(req.path) || isAuthed(req)) return next();
+  if (isAuthed(req)) return next();
   if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Not logged in' });
   res.redirect('/login');
 });
-app.use(express.static(PUBLIC));
+// Refuse changes that come from another website (cross-site request forgery), as a second line of defence
+// behind the SameSite cookie.
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD') return next();
+  const site = req.get('sec-fetch-site');
+  const origin = req.get('origin');
+  const sameOrigin = site ? site === 'same-origin' : !origin || new URL(origin).host === req.get('host');
+  if (!sameOrigin) return res.status(403).json({ error: 'Cross-site request refused' });
+  next();
+});
+app.use(express.static(PUBLIC, { index: 'index.html' }));
 
 // ---- state ----
 app.get('/api/state', async (req, res) => {
@@ -199,7 +238,7 @@ app.delete('/api/items/:id', async (req, res) => {
 export const OOS_MESSAGE = 'Your order has been received, but is currently out of stock on the GW website, I will approach you when updates arrive';
 export const SHIPPED_MESSAGE = "The shipment protocols on your order(s) have begun. Canoptek Scarabs will be delivering the payload to GEEK'D. You will be updated when it arrives.";
 export const arrivedMessage = items => `Your order of ${items} has arrived to GEEKD. We tolerate your cooperation.`;
-const itemName = i => (i.product_id ? customerName(i.product_name, i.category) : i.request);
+const itemName = i => (i.product_id ? customerName(i.product_name, i.category) : mdSafe(i.request));
 export const BACK_IN_STOCK_MESSAGE = 'News from the warp: your order is back in stock, and shipment protocols will begin soon. Thank you for your patience.';
 
 app.post('/api/items/:id/out-of-stock', async (req, res) => {
@@ -211,7 +250,7 @@ app.post('/api/items/:id/out-of-stock', async (req, res) => {
   const outOfStock = req.body?.out_of_stock !== false;
   const fromDiscord = it.discord_id && !it.discord_id.startsWith('manual:');
   // Customer-facing name: paints show as the single bottle, never the trade 6-pack.
-  const item = it.product_id ? customerName(it.product_name, it.category) : it.request;
+  const item = it.product_id ? customerName(it.product_name, it.category) : mdSafe(it.request);
 
   let message = null, tone = null;
   if (fromDiscord && outOfStock && !it.out_of_stock && !it.oos_notified_at) { message = OOS_MESSAGE; tone = 'out'; }
@@ -276,6 +315,10 @@ app.post('/api/batch/submit', async (req, res) => {
       }
       await t.q(`DELETE FROM orders o WHERE o.batch_id=$1 AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_id=o.id)`, [batch.id]);
     }
+    // Freeze today's trade prices on what was ordered, so later catalog imports don't rewrite this order's documents.
+    await t.q(`UPDATE order_items i SET unit_price = p.price FROM orders o, products p
+      WHERE o.id = i.order_id AND o.batch_id = $1 AND p.id = i.product_id`, [batch.id]);
+    await t.q(`UPDATE store_lines s SET unit_price = p.price FROM products p WHERE s.batch_id = $1 AND p.id = s.product_id`, [batch.id]);
     // Tell every Discord customer whose items were just ordered that shipment has begun.
     const shipped = await t.q(`
       SELECT o.id, o.discord_id, i.qty, i.request, i.product_id, p.name AS product_name, p.category
@@ -370,6 +413,13 @@ app.get('/docs/:batch/staff', docRoute(staffDoc));
 app.use((err, req, res, next) => {
   console.error('[web]', err);
   res.status(500).json({ error: err.message });
+});
+
+// Never leak internals (SQL, stack traces) to the browser.
+app.use((err, req, res, next) => {
+  console.error('[web]', req.method, req.path, err);
+  if (res.headersSent) return next(err);
+  res.status(err.status && err.status < 500 ? err.status : 500).json({ error: err.status && err.status < 500 ? err.message : 'Something went wrong on the server.' });
 });
 
 export function startWeb() {

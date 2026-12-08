@@ -90,6 +90,19 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS created_at      TIMESTAMPTZ NOT
 
 ALTER TABLE outbox ADD COLUMN IF NOT EXISTS channel_id TEXT;   -- set when a refused DM was posted in a server channel instead
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS channel_id TEXT; -- the channel they last ordered from (fallback when DMs are closed)
+-- Price paid, frozen when the order is sealed, so re-importing the GW sheet never changes archived documents.
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit_price NUMERIC(10,2);
+ALTER TABLE store_lines ADD COLUMN IF NOT EXISTS unit_price NUMERIC(10,2);
+UPDATE order_items i SET unit_price = p.price FROM orders o, batches b, products p
+  WHERE i.unit_price IS NULL AND o.id = i.order_id AND b.id = o.batch_id AND b.status = 'submitted' AND p.id = i.product_id;
+UPDATE store_lines s SET unit_price = p.price FROM batches b, products p
+  WHERE s.unit_price IS NULL AND b.id = s.batch_id AND b.status = 'submitted' AND p.id = s.product_id;
+CREATE TABLE IF NOT EXISTS login_failures (
+  id SERIAL PRIMARY KEY,
+  ip TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS login_failures_at ON login_failures (at);
 ALTER TABLE outbox ADD COLUMN IF NOT EXISTS order_id INTEGER;  -- which customer's order the DM is about (shows "DM failed" there)
 ALTER TABLE outbox ADD COLUMN IF NOT EXISTS tone TEXT;   -- 'out' | 'back' | 'shipped' | 'arrived' (sets the DM colour)
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipped_notified_at TIMESTAMPTZ;
@@ -129,4 +142,5 @@ ALTER TABLE outbox        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bot_heartbeat ENABLE ROW LEVEL SECURITY;
 ALTER TABLE order_log     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pending_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE login_failures ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rate_limits   ENABLE ROW LEVEL SECURITY;

@@ -53,7 +53,7 @@ export async function openBatch() {
 
 const ITEM_SELECT = `
   SELECT i.id, i.order_id, i.product_id, i.request, i.qty, i.out_of_stock, i.oos_notified_at, i.created_at,
-         p.name AS product_name, p.code, p.price, p.category
+         p.name AS product_name, p.code, COALESCE(i.unit_price, p.price) AS price, p.category
   FROM order_items i LEFT JOIN products p ON p.id = i.product_id`;
 
 export const itemsForOrder = orderId => q(`${ITEM_SELECT} WHERE i.order_id=$1 ORDER BY i.id`, [orderId]);
@@ -68,7 +68,7 @@ export async function ordersWhere(where, params = []) {
 }
 
 export const storeLinesForBatch = batchId => q(`
-  SELECT s.id, s.product_id, s.request, s.qty, p.name AS product_name, p.code, p.price
+  SELECT s.id, s.product_id, s.request, s.qty, p.name AS product_name, p.code, COALESCE(s.unit_price, p.price) AS price
   FROM store_lines s LEFT JOIN products p ON p.id = s.product_id
   WHERE s.batch_id=$1 ORDER BY s.id`, [batchId]);
 
