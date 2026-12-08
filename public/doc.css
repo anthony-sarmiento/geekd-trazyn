@@ -1,0 +1,40 @@
+/* Generated documents: plain, printable, Google-Docs-friendly (matches the hand-made ones). */
+body { margin: 0; background: #05080a; font-family: 'Times New Roman', Times, serif; }
+.toolbar {
+  position: sticky; top: 0; display: flex; gap: .5rem; align-items: center; padding: .6rem 1rem;
+  background: #0b1114; border-bottom: 1px solid #1f3a35; font-family: 'Segoe UI', sans-serif;
+}
+.toolbar a, .toolbar button {
+  background: #142024; color: #d4e6e1; border: 1px solid #1f3a35; padding: .4rem .8rem; border-radius: 4px;
+  font-size: .8rem; cursor: pointer; text-decoration: none;
+}
+.toolbar a:hover, .toolbar button:hover { border-color: #39ff88; color: #39ff88; }
+#copied { color: #39ff88; font-size: .85rem; }
+
+article {
+  background: #fff; color: #000; max-width: 8.5in; min-height: 11in; margin: 1.5rem auto; padding: .9in 1in;
+  box-shadow: 0 0 30px rgba(57,255,136,.15); font-size: 14pt;
+}
+h1 { font-size: 18pt; margin: 0 0 .2em; }
+h2 { font-size: 14pt; margin: 1.2em 0 .4em; }
+.sub { margin: 0 0 1em; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid #ccc; vertical-align: top; }
+th { font-size: 11pt; text-transform: uppercase; }
+.lines td:nth-child(n+2), .lines th:nth-child(n+2) { text-align: right; white-space: nowrap; }
+.subtotal td { font-weight: bold; border-bottom: 2px solid #000; }
+.grand { font-size: 16pt; font-weight: bold; margin-top: 1.2em; }
+.codes { width: auto; min-width: 3in; }
+.codes td:first-child { font-family: Consolas, 'Courier New', monospace; }
+.staff { font-size: 12pt; }
+.staff .box { font-size: 16pt; text-align: center; width: 2em; }
+.staff .paid { font-weight: bold; }
+tr.warn td { background: #fff3c4; }
+.note { margin-top: 1.5em; padding: .6em .9em; border: 2px solid #e0a800; background: #fff8de; font: 11pt 'Segoe UI', sans-serif; }
+
+@media print {
+  body { background: #fff; }
+  .no-print { display: none !important; }
+  article { box-shadow: none; margin: 0; padding: 0; min-height: 0; max-width: none; }
+  tr.warn td { background: none; }
+}

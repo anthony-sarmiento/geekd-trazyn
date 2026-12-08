@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canoptek Wraith — Authenticate</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    body { display: grid; place-items: center; }
+    .gate { width: min(380px, 92vw); text-align: center; }
+    .gate img { width: 90px; filter: drop-shadow(0 0 14px var(--gauss-glow)); animation: pulse 3s infinite; }
+    .gate h1 { color: var(--gauss); font-size: 1.3rem; text-shadow: 0 0 14px var(--gauss-glow); margin: .8rem 0 .2rem; }
+    .gate input { width: 100%; margin: 1.2rem 0 .8rem; text-align: center; }
+    .gate button { width: 100%; padding: .7rem; }
+    .bad { color: var(--danger); min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <form class="panel gate" method="post" action="/login">
+    <img src="/favicon.svg" alt="">
+    <h1>CANOPTEK WRAITH</h1>
+    <div class="hint">The tomb stirs. State your access code.</div>
+    <input type="password" name="password" placeholder="Password" autofocus required>
+    <div class="bad" id="bad"></div>
+    <button class="primary">Awaken</button>
+  </form>
+  <script>if (location.search.includes('bad')) document.getElementById('bad').textContent = 'Access denied.';</script>
+</body>
+</html>

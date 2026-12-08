@@ -1,0 +1,22 @@
+{
+  "name": "canoptek-wraith",
+  "version": "0.1.0",
+  "description": "Discord bot + order-management site for special orders of Warhammer product",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "bot": "node src/bot.js",
+    "web": "node -e \"import('dotenv/config').then(()=>import('./src/web.js')).then(m=>m.startWeb())\"",
+    "db:setup": "node scripts/setup-db.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  }
+}

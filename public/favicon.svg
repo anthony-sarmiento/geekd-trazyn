@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#39ff88" stroke-width="3.5" stroke-linecap="square">
+  <!-- crescent over a circle over a pillar: a stylised dynasty glyph -->
+  <path d="M14 14 A20 20 0 0 0 50 14"/>
+  <circle cx="32" cy="27" r="8"/>
+  <path d="M32 35 V58 M22 46 H42 M24 58 H40"/>
+  <circle cx="32" cy="27" r="2.5" fill="#39ff88" stroke="none"/>
+</svg>

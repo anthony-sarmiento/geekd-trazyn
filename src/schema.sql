@@ -1,0 +1,89 @@
+-- Canoptek Wraith schema for Supabase Postgres. Safe to run more than once (npm run db:setup).
+
+CREATE TABLE IF NOT EXISTS products (
+  id        SERIAL PRIMARY KEY,
+  name      TEXT NOT NULL,
+  code      TEXT,                 -- distributor short code
+  price     NUMERIC(10,2),        -- price shown on the owner document
+  category  TEXT,
+  active    BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE INDEX IF NOT EXISTS idx_products_name ON products (lower(name));
+CREATE INDEX IF NOT EXISTS idx_products_code ON products (lower(code));
+
+-- One round of ordering from the distributor. Exactly one is "open" at a time.
+CREATE TABLE IF NOT EXISTS batches (
+  id           SERIAL PRIMARY KEY,
+  status       TEXT NOT NULL DEFAULT 'open',      -- open | submitted
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  submitted_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_batch ON batches (status) WHERE status = 'open';
+
+-- One order per customer per batch.
+CREATE TABLE IF NOT EXISTS orders (
+  id             SERIAL PRIMARY KEY,
+  batch_id       INTEGER NOT NULL REFERENCES batches(id),
+  irl_name       TEXT NOT NULL,
+  discord_handle TEXT,
+  discord_id     TEXT,             -- real Discord user id, or "manual:<handle>" for hand-entered orders
+  prepaid        BOOLEAN NOT NULL DEFAULT FALSE,
+  status         TEXT NOT NULL DEFAULT 'requested',  -- requested | ordered | arrived | picked_up
+  notes          TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS orders_batch_customer ON orders (batch_id, discord_id);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status);
+
+-- product_id is NULL when a customer asked for something not in the catalog yet.
+CREATE TABLE IF NOT EXISTS order_items (
+  id         SERIAL PRIMARY KEY,
+  order_id   INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  request    TEXT NOT NULL,
+  qty        INTEGER NOT NULL DEFAULT 1
+);
+
+-- Restock items the store orders for its own shelves.
+CREATE TABLE IF NOT EXISTS store_lines (
+  id         SERIAL PRIMARY KEY,
+  batch_id   INTEGER NOT NULL REFERENCES batches(id),
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  request    TEXT NOT NULL,
+  qty        INTEGER NOT NULL DEFAULT 1
+);
+
+-- Remembers each Discord user's real name.
+CREATE TABLE IF NOT EXISTS customers (
+  discord_id     TEXT PRIMARY KEY,
+  irl_name       TEXT NOT NULL,
+  discord_handle TEXT
+);
+
+-- DMs the website asks the bot to send (the website can't reach the bot on your PC directly).
+CREATE TABLE IF NOT EXISTS outbox (
+  id         SERIAL PRIMARY KEY,
+  discord_id TEXT NOT NULL,
+  message    TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'pending',   -- pending | sent | failed
+  error      TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The bot writes a heartbeat here so the website can show whether it's online.
+CREATE TABLE IF NOT EXISTS bot_heartbeat (
+  id       INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  tag      TEXT,
+  seen_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Supabase exposes the public schema through its REST API. Turning on RLS with no policies
+-- blocks that path entirely; our app connects as the database owner, which bypasses RLS.
+ALTER TABLE products      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE batches       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orders        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE order_items   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE store_lines   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customers     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE outbox        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE bot_heartbeat ENABLE ROW LEVEL SECURITY;

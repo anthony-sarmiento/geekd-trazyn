@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canoptek Wraith — Order Tomb</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img src="/favicon.svg" alt="" width="34" height="34">
+    <div>CANOPTEK WRAITH<small>SPECIAL ORDER ARCHIVE</small></div>
+  </div>
+  <nav>
+    <button class="tab active" data-view="current">Current Order</button>
+    <button class="tab" data-view="pickups">Pickups</button>
+    <button class="tab" data-view="catalog">Catalog</button>
+    <button class="tab" data-view="archive">Archive</button>
+  </nav>
+  <div class="status"><span class="dot" id="botDot"></span><span id="botStatus">…</span> · <a href="/logout">Log out</a></div>
+</header>
+
+<main>
+  <!-- ================= CURRENT ORDER ================= -->
+  <section id="view-current">
+    <div class="stats">
+      <div class="stat"><b id="stCustomers">0</b><span>Customers</span></div>
+      <div class="stat"><b id="stItems">0</b><span>Models / paints</span></div>
+      <div class="stat"><b id="stTotal">$0</b><span>Order total</span></div>
+      <div class="stat"><b id="stWarn">0</b><span>Need attention</span></div>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <div class="panel">
+          <div class="panel-head"><h2>Customer Requests</h2><span class="spacer"></span><span class="hint" id="batchLabel"></span></div>
+          <div class="row" style="margin-bottom:1rem">
+            <input id="newName" placeholder="Real name" class="grow">
+            <input id="newHandle" placeholder="Discord handle / phone" class="grow">
+            <div class="picker grow" id="newPicker"></div>
+            <input id="newQty" type="number" min="1" value="1">
+            <button class="primary" id="addOrder">Add</button>
+          </div>
+          <div id="orders"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="panel">
+          <div class="panel-head"><h2>Generate Documents</h2></div>
+          <p class="hint">Each opens a printable page with a one-click copy for Google Docs.</p>
+          <div class="gen">
+            <a class="btn primary" href="/docs/current/owner" target="_blank">Owner Order (prices + total)</a>
+            <a class="btn primary" href="/docs/current/distributor" target="_blank">Distributor Codes</a>
+            <a class="btn primary" href="/docs/current/staff" target="_blank">Staff Pickup List</a>
+          </div>
+          <hr style="border-color:var(--edge);margin:1.1rem 0">
+          <p class="hint">Once the order is placed with the distributor, seal it. Customers move to <b>Pickups</b> and a new order opens for <code>/order</code>.</p>
+          <button class="danger" id="submitBatch" style="width:100%">Seal &amp; submit this order</button>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Store Restock</h2></div>
+          <p class="hint">Items for the shelves (paints etc.) — appear under STORE on the owner doc.</p>
+          <div class="row" style="margin-bottom:.8rem">
+            <div class="picker grow" id="storePicker"></div>
+            <input id="storeQty" type="number" min="1" value="1">
+            <button class="primary" id="addStore">Add</button>
+          </div>
+          <table id="storeTable"></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= PICKUPS ================= -->
+  <section id="view-pickups" class="hidden">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Awaiting Collection</h2><span class="spacer"></span>
+        <input id="pickupSearch" placeholder="Search name, handle or item…" style="min-width:260px">
+        <label class="check"><input type="checkbox" id="showCollected"> show collected</label>
+      </div>
+      <div id="pickups"></div>
+    </div>
+  </section>
+
+  <!-- ================= CATALOG ================= -->
+  <section id="view-catalog" class="hidden">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Product Catalog</h2><span class="hint" id="catCount"></span><span class="spacer"></span>
+        <input id="catSearch" placeholder="Search…" style="min-width:240px">
+      </div>
+      <div class="row" style="margin-bottom:1rem">
+        <input id="pName" placeholder="Product name" class="grow">
+        <input id="pCode" placeholder="Short code" style="width:9rem">
+        <input id="pPrice" placeholder="Price" style="width:6rem">
+        <input id="pCat" placeholder="Category / faction" style="width:11rem">
+        <button class="primary" id="addProduct">Add product</button>
+      </div>
+      <table id="catTable"></table>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Import from Spreadsheet</h2></div>
+      <p class="hint">In Google Sheets: select the columns (including the header row) and paste below, or use <i>File → Download → CSV</i> and choose the file.
+        Columns are detected by header (Name / Code / Price / Category). Re-importing updates existing products by code.</p>
+      <div class="row" style="margin-bottom:.6rem"><input type="file" id="csvFile" accept=".csv,.tsv,.txt"></div>
+      <textarea id="csvText" placeholder="Name&#9;Code&#9;Price&#10;Khorne Red&#9;22-02&#9;4.55"></textarea>
+      <div class="row" style="margin-top:.6rem"><button class="primary" id="importCsv">Import</button><span id="importResult" class="hint"></span></div>
+    </div>
+  </section>
+
+  <!-- ================= ARCHIVE ================= -->
+  <section id="view-archive" class="hidden">
+    <div class="panel">
+      <div class="panel-head"><h2>Sealed Orders</h2></div>
+      <table id="archiveTable"></table>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
