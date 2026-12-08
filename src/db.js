@@ -53,7 +53,7 @@ export async function openBatch() {
 
 const ITEM_SELECT = `
   SELECT i.id, i.order_id, i.product_id, i.request, i.qty, i.out_of_stock, i.oos_notified_at, i.created_at,
-         p.name AS product_name, p.code, p.price
+         p.name AS product_name, p.code, p.price, p.category
   FROM order_items i LEFT JOIN products p ON p.id = i.product_id`;
 
 export const itemsForOrder = orderId => q(`${ITEM_SELECT} WHERE i.order_id=$1 ORDER BY i.id`, [orderId]);

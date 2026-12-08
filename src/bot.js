@@ -9,6 +9,7 @@ import {
 import {
   q, one, pool, setupSchema, openBatch, searchProducts, catalogIndex, addCustomerItem, rememberCustomer, getCustomer, itemsForOrder,
 } from './db.js';
+import { customerName } from './names.js';
 
 const GREEN = 0x39ff88, AMBER = 0xffcf4a, RED = 0xff4a5a;
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -63,14 +64,18 @@ async function currentOrderFor(discordId) {
   return order;
 }
 
-const itemLine = i => `▸ **${i.product_name || i.request}** ×${i.qty}` +
+// Customer-facing names: paints show as the single bottle ("Khorne Red (Base)"), never the trade 6-pack. No prices, ever.
+const itemName = i => (i.product_id ? customerName(i.product_name, i.category) : i.request);
+const prodName = p => customerName(p.name, p.category);
+
+const itemLine = i => `▸ **${itemName(i)}** ×${i.qty}` +
   (i.out_of_stock ? ' — *out of stock, staff will update you*' : i.product_id ? '' : ' — *staff will confirm*');
 
 const orderEmbed = (order, title) => new EmbedBuilder().setColor(GREEN).setTitle(title)
   .setDescription(order.items.length ? order.items.map(itemLine).join('\n') : '*No items.*')
   .setFooter({ text: `Pickup name: ${order.irl_name} • Canoptek Wraith` });
 
-const productLabel = p => `${p.name}${p.code ? ` · ${p.code}` : ''}`.slice(0, 100);
+const productLabel = p => `${prodName(p)}${p.code ? ` · ${p.code}` : ''}`.slice(0, 100);
 
 /** Work out what the player meant: an autocomplete pick ("p:123"), or text we fuzzy-match against the GW sheet. */
 async function interpret(value) {
@@ -94,7 +99,7 @@ function confirmView(id) {
   const p = pending.get(id);
   const embed = new EmbedBuilder().setColor(AMBER).setTitle('⟁ Confirm your request');
   if (p.product) {
-    embed.setDescription(`You are requesting: **${p.product.name}** ×${p.qty}?`)
+    embed.setDescription(`You are requesting: **${prodName(p.product)}** ×${p.qty}?`)
       .addFields({ name: 'Code', value: p.product.code || '—', inline: true }, { name: 'Faction', value: p.product.category || '—', inline: true });
   } else {
     embed.setDescription(`You are requesting: **“${p.typed}”** ×${p.qty}?\n\n*This isn't on the GW list, so staff will check it before ordering.*`);
@@ -109,7 +114,7 @@ function confirmView(id) {
 
 function alternativesView(id) {
   const p = pending.get(id);
-  const options = p.alts.slice(0, 5).map(a => ({ label: a.name.slice(0, 100), description: [a.code, a.category].filter(Boolean).join(' · ').slice(0, 100) || undefined, value: `p:${a.id}` }));
+  const options = p.alts.slice(0, 5).map(a => ({ label: prodName(a).slice(0, 100), description: [a.code, a.category].filter(Boolean).join(' · ').slice(0, 100) || undefined, value: `p:${a.id}` }));
   if (!p.picked && p.product) options.push({ label: `None of these — request “${p.typed}” as written`.slice(0, 100), value: 'free' });
   options.push({ label: 'Cancel this request', value: 'cancel' });
   const menu = new StringSelectMenuBuilder().setCustomId(`wr:s:${id}`).setPlaceholder('Did you mean…').addOptions(options);
@@ -178,7 +183,7 @@ async function onComponent(interaction) {
     const used = await requestsToday(p.userId);
     const order = await currentOrderFor(p.userId);
     const embed = orderEmbed(order, '⟁ Request logged in the archive')
-      .setAuthor({ name: `Added: ${p.product?.name ?? p.typed} ×${p.qty}` });
+      .setAuthor({ name: `Added: ${p.product ? prodName(p.product) : p.typed} ×${p.qty}` });
     if (!p.staff) embed.setFooter({ text: `Pickup name: ${order.irl_name} • ${used}/${DAILY_LIMIT} requests used today` });
     return interaction.editReply({ content: '', embeds: [embed], components: [] });
   }
@@ -234,7 +239,7 @@ async function onCommand(interaction) {
     order.items = order.items.filter(i => i.id !== item.id);
     if (!order.items.length) await q(`DELETE FROM orders WHERE id=$1`, [order.id]);
     return interaction.editReply({
-      content: `Removed **${item.product_name || item.request}**.`,
+      content: `Removed **${itemName(item)}**.`,
       embeds: order.items.length ? [orderEmbed(order, '⟁ Your pending request')] : [],
     });
   }
@@ -262,9 +267,9 @@ async function onAutocomplete(interaction) {
     const order = await currentOrderFor(interaction.user.id);
     const text = focused.value.toLowerCase();
     return interaction.respond((order?.items || [])
-      .filter(i => (i.product_name || i.request).toLowerCase().includes(text))
+      .filter(i => itemName(i).toLowerCase().includes(text))
       .slice(0, 25)
-      .map(i => ({ name: `${i.product_name || i.request} ×${i.qty}`.slice(0, 100), value: String(i.id) })));
+      .map(i => ({ name: `${itemName(i)} ×${i.qty}`.slice(0, 100), value: String(i.id) })));
   }
   return interaction.respond([]);
 }
@@ -296,7 +301,7 @@ function startBackgroundLoops(client) {
       for (const m of msgs) {
         try {
           const user = await client.users.fetch(m.discord_id);
-          await user.send({ embeds: [new EmbedBuilder().setColor(RED).setTitle('⟁ Canoptek Wraith').setDescription(m.message)] });
+          await user.send({ embeds: [new EmbedBuilder().setColor(m.tone === 'back' ? GREEN : RED).setTitle('⟁ Canoptek Wraith').setDescription(m.message)] });
           await q(`UPDATE outbox SET status='sent' WHERE id=$1`, [m.id]);
           console.log('[bot] DM sent to', user.tag);
         } catch (e) {

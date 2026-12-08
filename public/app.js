@@ -224,7 +224,13 @@ $('#orders').addEventListener('click', run(async e => {
     await loadCurrent();
     toast(r.notified ? (r.bot.startsWith('online') ? 'Marked out of stock — DM on its way' : `Marked out of stock — DM queued (bot ${r.bot})`) : 'Marked out of stock');
   } else if (btn.classList.contains('restock')) {
-    await api('POST', `/api/items/${item.id}/out-of-stock`, { out_of_stock: false }); await loadCurrent(); toast('Back in the order');
+    const msg = fromDiscord(order)
+      ? `Mark "${item.product_name || item.request}" back in stock?\n\nCanoptek Wraith will DM ${order.irl_name}:\n"News from the warp: your order is back in stock, and shipment protocols will begin soon. Thank you for your patience."`
+      : `Mark "${item.product_name || item.request}" back in stock? It will be included in the documents again.`;
+    if (!confirm(msg)) return;
+    const r = await api('POST', `/api/items/${item.id}/out-of-stock`, { out_of_stock: false });
+    await loadCurrent();
+    toast(r.notified ? (r.bot.startsWith('online') ? 'Back in the order — DM on its way' : `Back in the order — DM queued (bot ${r.bot})`) : 'Back in the order');
   } else if (btn.classList.contains('edit')) {
     const name = prompt('Real name', order.irl_name); if (name === null) return;
     const handle = prompt('Discord handle / phone', order.discord_handle || ''); if (handle === null) return;

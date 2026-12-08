@@ -88,6 +88,8 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS out_of_stock    BOOLEAN NOT NUL
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS oos_notified_at TIMESTAMPTZ;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS created_at      TIMESTAMPTZ NOT NULL DEFAULT now();
 
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS tone TEXT;   -- 'out' | 'back' (sets the DM colour)
+
 -- Every confirmed /order, for the "5 per day" limit.
 CREATE TABLE IF NOT EXISTS order_log (
   id         SERIAL PRIMARY KEY,

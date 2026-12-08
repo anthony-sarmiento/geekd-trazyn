@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { q, one, tx, openBatch, ordersWhere, searchProducts, addCustomerItem, invalidateCatalog } from './db.js';
 import { importCsv } from './catalog.js';
+import { customerName } from './names.js';
 import { ownerDoc, distributorDoc, staffDoc } from './docs.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -157,25 +158,32 @@ app.delete('/api/items/:id', async (req, res) => {
 });
 // ---- out of stock ----
 export const OOS_MESSAGE = 'Your order has been received, but is currently out of stock on the GW website, I will approach you when updates arrive';
+export const BACK_IN_STOCK_MESSAGE = 'News from the warp: your order is back in stock, and shipment protocols will begin soon. Thank you for your patience.';
+
 app.post('/api/items/:id/out-of-stock', async (req, res) => {
   const it = await one(`
-    SELECT i.*, o.discord_id, o.irl_name, COALESCE(p.name, i.request) AS item
+    SELECT i.*, o.discord_id, o.irl_name, p.name AS product_name, p.category
     FROM order_items i JOIN orders o ON o.id = i.order_id LEFT JOIN products p ON p.id = i.product_id
     WHERE i.id=$1`, [int(req.params.id)]);
   if (!it) return res.status(404).json({ error: 'No such item' });
   const outOfStock = req.body?.out_of_stock !== false;
   const fromDiscord = it.discord_id && !it.discord_id.startsWith('manual:');
-  // Only message the customer the first time an item is marked out of stock.
-  const notify = outOfStock && fromDiscord && !it.oos_notified_at;
-  await tx(async t => {
-    await t.q(`UPDATE order_items SET out_of_stock=$1, oos_notified_at = CASE WHEN $2 THEN now() ELSE oos_notified_at END WHERE id=$3`,
-      [outOfStock, notify, it.id]);
-    if (notify) await t.q(`INSERT INTO outbox (discord_id, message) VALUES ($1,$2)`,
-      [it.discord_id, `**${it.item} ×${it.qty}**
+  // Customer-facing name: paints show as the single bottle, never the trade 6-pack.
+  const item = it.product_id ? customerName(it.product_name, it.category) : it.request;
 
-${OOS_MESSAGE}`]);
+  let message = null, tone = null;
+  if (fromDiscord && outOfStock && !it.out_of_stock && !it.oos_notified_at) { message = OOS_MESSAGE; tone = 'out'; }
+  if (fromDiscord && !outOfStock && it.out_of_stock) { message = BACK_IN_STOCK_MESSAGE; tone = 'back'; }
+
+  await tx(async t => {
+    // Back in stock clears the "notified" mark, so if it sells out again the customer hears about it again.
+    await t.q(`UPDATE order_items SET out_of_stock=$1,
+        oos_notified_at = CASE WHEN $2 = 'out' THEN now() WHEN NOT $1 THEN NULL ELSE oos_notified_at END
+      WHERE id=$3`, [outOfStock, tone, it.id]);
+    if (message) await t.q(`INSERT INTO outbox (discord_id, message, tone) VALUES ($1,$2,$3)`,
+      [it.discord_id, `**${item} ×${it.qty}**\n\n${message}`, tone]);
   });
-  res.json({ ok: true, notified: notify, bot: notify ? await botStatus() : undefined, manual: outOfStock && !fromDiscord });
+  res.json({ ok: true, notified: !!message, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
 });
 
 // ---- batches ----
