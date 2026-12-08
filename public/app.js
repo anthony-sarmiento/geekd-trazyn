@@ -100,7 +100,7 @@ const MIN_ROWS = 16; // keep the table full-height even when it's empty
 
 const fromDiscord = o => o.discord_id && !o.discord_id.startsWith('manual:');
 
-function itemCells(i) {
+function itemCells(i, oosDmFailed = false) {
   const name = i.product_name || i.request;
   let itemHtml;
   if (!i.product_id) {
@@ -112,12 +112,30 @@ function itemCells(i) {
   } else {
     itemHtml = esc(name);
   }
-  if (i.out_of_stock) itemHtml += ` <span class="tag oos" title="${i.oos_notified_at ? 'Customer was messaged on Discord' : ''}">Out of stock${i.oos_notified_at ? ' · DM sent' : ''}</span>`;
+  const dmNote = !i.oos_notified_at ? '' : oosDmFailed ? ' · DM failed' : ' · DM sent';
+  if (i.out_of_stock) itemHtml += ` <span class="tag oos" title="${!i.oos_notified_at ? '' : oosDmFailed ? 'Discord refused the message — see Resend under the customer' : 'Customer was messaged on Discord'}">Out of stock${dmNote}</span>`;
   return `
     <td class="item">${itemHtml}</td>
     <td class="code">${esc(i.code || '')}</td>
     <td class="num"><input type="number" min="1" value="${i.qty}" class="qty"></td>
     <td class="num price">${i.price != null ? money(i.price * i.qty) : '—'}</td>`;
+}
+
+// ---------- DMs Discord refused ----------
+const DM_KIND = { out: 'Out-of-stock', back: 'Back-in-stock', shipped: 'Shipped', arrived: 'Arrived' };
+function dmWhy(err = '') {
+  if (err.includes('50278')) return 'They share no server with the bot, or have Direct Messages turned off for that server. Ask them to join Rollin’ Ones (or turn DMs on in the server’s Privacy Settings), then press Resend.';
+  if (err.includes('50007')) return 'They have DMs from server members turned off, or have blocked the bot. Ask them to open their DMs, then press Resend.';
+  return err || 'Discord refused the message.';
+}
+const dmFailures = o => (o.dm_failed || []).map(f => `
+  <div class="dmfail" title="${esc(dmWhy(f.error))}">⚠ ${DM_KIND[f.tone] || ''} DM failed
+    <button class="resend" data-outbox="${f.id}" title="${esc(dmWhy(f.error))}">Resend</button></div>`).join('');
+async function resendDm(btn, who) {
+  btn.disabled = true;
+  const r = await api('POST', `/api/outbox/${btn.dataset.outbox}/resend`);
+  if (r.ok) toast(`DM delivered to ${who}`);
+  else toast(`Still can't reach ${who}: ${dmWhy(r.error)}`, true);
 }
 
 function renderCurrent() {
@@ -147,9 +165,9 @@ function renderCurrent() {
       const first = n === 0;
       rows += `<tr data-order="${o.id}" data-item="${i.id}" class="${first ? 'first' : ''} ${i.out_of_stock ? 'is-oos' : ''}">
         ${first ? `<td rowspan="${o.items.length}" class="cust"><b>${esc(o.irl_name)}</b>${fromDiscord(o) ? '<span class="tag requested">Discord</span>' : ''}
-          <button class="ghost edit" title="Edit name / handle">✎</button></td>
+          <button class="ghost edit" title="Edit name / handle">✎</button>${dmFailures(o)}</td>
           <td rowspan="${o.items.length}" class="handle">${esc(o.discord_handle || '')}</td>` : ''}
-        ${itemCells(i)}
+        ${itemCells(i, (o.dm_failed || []).some(f => f.tone === 'out'))}
         ${first ? `<td rowspan="${o.items.length}"><label class="check"><input type="checkbox" class="prepaid" ${o.prepaid ? 'checked' : ''}></label></td>` : ''}
         <td class="actions">
           ${i.out_of_stock
@@ -226,7 +244,9 @@ $('#orders').addEventListener('click', run(async e => {
   const order = state.orders.find(o => o.id === +tr.dataset.order);
   const item = order?.items.find(i => i.id === +tr.dataset.item);
 
-  if (btn.classList.contains('del')) {
+  if (btn.classList.contains('resend')) {
+    await resendDm(btn, order.irl_name); await loadCurrent();
+  } else if (btn.classList.contains('del')) {
     if (!confirm(`Remove ${item.product_name || item.request} from ${order.irl_name}'s request?`)) return;
     await api('DELETE', `/api/items/${item.id}`); await loadCurrent();
   } else if (btn.dataset.match) {
@@ -246,7 +266,7 @@ $('#orders').addEventListener('click', run(async e => {
     if (!confirm(msg)) return;
     const r = await api('POST', `/api/items/${item.id}/out-of-stock`, { out_of_stock: true });
     await loadCurrent();
-    toast(r.notified ? (r.bot.startsWith('online') ? 'Marked out of stock — DM on its way' : `Marked out of stock — DM queued (bot ${r.bot})`) : 'Marked out of stock');
+    toast(r.dmFailed ? `Marked out of stock — but Discord refused the DM to ${order.irl_name}. Hover the red marker for why.` : r.notified ? 'Marked out of stock — DM sent' : 'Marked out of stock', r.dmFailed);
   } else if (btn.classList.contains('restock')) {
     const msg = fromDiscord(order)
       ? `Mark "${item.product_name || item.request}" back in stock?\n\nCanoptek Wraith will DM ${order.irl_name}:\n"News from the warp: your order is back in stock, and shipment protocols will begin soon. Thank you for your patience."`
@@ -254,7 +274,7 @@ $('#orders').addEventListener('click', run(async e => {
     if (!confirm(msg)) return;
     const r = await api('POST', `/api/items/${item.id}/out-of-stock`, { out_of_stock: false });
     await loadCurrent();
-    toast(r.notified ? (r.bot.startsWith('online') ? 'Back in the order — DM on its way' : `Back in the order — DM queued (bot ${r.bot})`) : 'Back in the order');
+    toast(r.dmFailed ? `Back in the order — but Discord refused the DM to ${order.irl_name}. Hover the red marker for why.` : r.notified ? 'Back in the order — DM sent' : 'Back in the order', r.dmFailed);
   } else if (btn.classList.contains('edit')) {
     const name = prompt('Real name', order.irl_name); if (name === null) return;
     const handle = prompt('Discord handle / phone', order.discord_handle || ''); if (handle === null) return;
@@ -360,7 +380,7 @@ async function loadSealedOrders(block) {
   const body = block.querySelector('.sealed-body');
   body.innerHTML = orders.length ? `<table class="req"><thead><tr><th>Customer</th><th>Discord / Phone</th><th>Items</th><th>Paid</th><th>Shipped DM</th><th></th></tr></thead><tbody>
     ${orders.map(o => `<tr data-order="${o.id}">
-      <td><b>${esc(o.irl_name)}</b></td><td class="handle">${esc(o.discord_handle || '')}</td>
+      <td class="cust"><b>${esc(o.irl_name)}</b>${dmFailures(o)}</td><td class="handle">${esc(o.discord_handle || '')}</td>
       <td>${o.items.map(ITEM).join('<br>')}</td>
       <td>${o.prepaid ? '<span class="tag paid">Paid</span>' : '<span class="muted">No</span>'}</td>
       <td>${o.shipped_notified_at ? '<span class="ok">✓ sent</span>' : '<span class="muted">—</span>'}</td>
@@ -379,13 +399,15 @@ $('#archive').addEventListener('click', run(async e => {
     const body = block.querySelector('.sealed-body');
     if (!body.classList.contains('hidden')) { body.classList.add('hidden'); btn.textContent = '▸'; }
     else await loadSealedOrders(block);
+  } else if (btn.classList.contains('resend')) {
+    await resendDm(btn, btn.closest('tr').querySelector('b').textContent); await loadSealedOrders(block);
   } else if (btn.classList.contains('ping')) {
     const tr = btn.closest('tr[data-order]');
     const who = tr.querySelector('b').textContent;
     if (!confirm(`Ping ${who} that their order has arrived?\n\n"Your order of … has arrived to GEEKD. We tolerate your cooperation."`)) return;
     const r = await api('POST', `/api/orders/${tr.dataset.order}/arrived`);
     await loadSealedOrders(block);
-    toast(r.bot.startsWith('online') ? `${who} pinged` : `Ping queued — bot ${r.bot}`);
+    toast(r.dmFailed ? `Discord refused the DM to ${who}. Hover the red marker for why.` : `${who} pinged`, r.dmFailed);
   } else if (btn.classList.contains('pingall')) {
     if (!confirm(`Ping every Discord customer on order #${block.dataset.batch} who hasn't been told yet that their order has arrived?`)) return;
     const r = await api('POST', `/api/batches/${block.dataset.batch}/arrived`);

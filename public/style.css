@@ -239,3 +239,8 @@ button.seal { width: 100%; padding: .7rem; margin-top: .3rem; }
 .sealed-head .btn { font-size: .62rem; padding: .35rem .6rem; }
 .sealed-body { padding: 0 .8rem .8rem; }
 .sealed-body table.req td { height: auto; padding: .5rem .6rem; vertical-align: top; }
+
+/* ---- DMs Discord refused ---- */
+.dmfail { margin-top: .35rem; display: flex; align-items: center; gap: .45rem; font-size: .78rem; color: #ff4a5a; font-weight: 600; white-space: nowrap; cursor: help; }
+.dmfail .resend { padding: .15rem .55rem; font-size: .74rem; border-color: rgba(255,74,90,.6); color: #ff8a95; }
+.dmfail .resend:hover { background: rgba(255,74,90,.15); }

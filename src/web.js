@@ -45,6 +45,22 @@ async function botStatus() {
   return failed.n ? `online · ${failed.n} DM(s) failed today` : 'online';
 }
 
+// Deliver queued DMs right away, then report whether this order's newest DM was refused by Discord.
+async function sendNow(orderId) {
+  await deliverOutbox();
+  const last = await one(`SELECT status FROM outbox WHERE order_id=$1 ORDER BY id DESC LIMIT 1`, [orderId]);
+  return last?.status === 'failed';
+}
+
+// Attach the DMs Discord refused (and that haven't been resent successfully) to each order.
+async function withDmFailures(orders) {
+  if (!orders.length) return orders;
+  const failed = await q(`SELECT id, order_id, tone, error, created_at FROM outbox
+    WHERE status='failed' AND order_id = ANY($1) ORDER BY id`, [orders.map(o => o.id)]);
+  for (const o of orders) o.dm_failed = failed.filter(f => f.order_id === o.id);
+  return orders;
+}
+
 export const app = express();
 app.disable('x-powered-by');
 
@@ -82,7 +98,7 @@ app.use(express.static(PUBLIC));
 app.get('/api/state', async (req, res) => {
   const batch = await openBatch();
   const [orders, store, bot, count, recent] = await Promise.all([
-    ordersWhere('batch_id=$1', [batch.id]),
+    ordersWhere('batch_id=$1', [batch.id]).then(withDmFailures),
     storeLinesForBatch(batch.id),
     botStatus(),
     one(`SELECT COUNT(*) AS n FROM products WHERE active`),
@@ -198,11 +214,12 @@ app.post('/api/items/:id/out-of-stock', async (req, res) => {
     await t.q(`UPDATE order_items SET out_of_stock=$1,
         oos_notified_at = CASE WHEN $2 = 'out' THEN now() WHEN NOT $1 THEN NULL ELSE oos_notified_at END
       WHERE id=$3`, [outOfStock, tone, it.id]);
-    if (message) await t.q(`INSERT INTO outbox (discord_id, message, tone) VALUES ($1,$2,$3)`,
-      [it.discord_id, `**${item} ×${it.qty}**\n\n${message}`, tone]);
+    if (message) await t.q(`INSERT INTO outbox (discord_id, message, tone, order_id) VALUES ($1,$2,$3,$4)`,
+      [it.discord_id, `**${item} ×${it.qty}**\n\n${message}`, tone, it.order_id]);
   });
-  if (message) later(() => deliverOutbox());
-  res.json({ ok: true, notified: !!message, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
+  // Send now (not in the background) so the page can say straight away whether Discord accepted it.
+  const dmFailed = message ? await sendNow(it.order_id) : false;
+  res.json({ ok: true, notified: !!message, dmFailed, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
 });
 
 // ---- shelf orders (the store's own restock, not from players) ----
@@ -259,8 +276,8 @@ app.post('/api/batch/submit', async (req, res) => {
     const byOrder = new Map();
     for (const r of shipped) (byOrder.get(r.id) ?? byOrder.set(r.id, { discord_id: r.discord_id, items: [] }).get(r.id)).items.push(r);
     for (const [orderId, o] of byOrder) {
-      await t.q(`INSERT INTO outbox (discord_id, message, tone) VALUES ($1,$2,'shipped')`,
-        [o.discord_id, `${o.items.map(i => `**${itemName(i)} ×${i.qty}**`).join('\n')}\n\n${SHIPPED_MESSAGE}`]);
+      await t.q(`INSERT INTO outbox (discord_id, order_id, message, tone) VALUES ($1,$2,$3,'shipped')`,
+        [o.discord_id, orderId, `${o.items.map(i => `**${itemName(i)} ×${i.qty}**`).join('\n')}\n\n${SHIPPED_MESSAGE}`]);
       await t.q(`UPDATE orders SET shipped_notified_at=now() WHERE id=$1`, [orderId]);
       notified++;
     }
@@ -276,7 +293,16 @@ app.get('/api/batches', async (req, res) => {
     FROM batches b WHERE b.status='submitted' ORDER BY b.id DESC`));
 });
 app.get('/api/batches/:id/orders', async (req, res) => {
-  res.json(await ordersWhere('batch_id=$1', [int(req.params.id)]));
+  res.json(await withDmFailures(await ordersWhere('batch_id=$1', [int(req.params.id)])));
+});
+
+// Try a refused DM again (e.g. after the customer joined the server or opened their DMs).
+app.post('/api/outbox/:id/resend', async (req, res) => {
+  const m = await one(`UPDATE outbox SET status='pending', error=NULL WHERE id=$1 AND status='failed' RETURNING order_id`, [int(req.params.id)]);
+  if (!m) return res.status(404).json({ error: 'That DM is not waiting to be resent.' });
+  await deliverOutbox();
+  const after = await one(`SELECT status, error FROM outbox WHERE id=$1`, [int(req.params.id)]);
+  res.json({ ok: after.status === 'sent', status: after.status, error: after.error, bot: await botStatus() });
 });
 
 // ---- "your order has arrived" pings ----
@@ -289,16 +315,16 @@ async function pingArrived(orderId) {
   if (!items.length) return { error: 'Nothing on this order to collect.' };
   const list = items.map(i => `${itemName(i)} ×${i.qty}`).join(', ');
   await tx(async t => {
-    await t.q(`INSERT INTO outbox (discord_id, message, tone) VALUES ($1,$2,'arrived')`, [o.discord_id, arrivedMessage(list)]);
+    await t.q(`INSERT INTO outbox (discord_id, order_id, message, tone) VALUES ($1,$2,$3,'arrived')`, [o.discord_id, orderId, arrivedMessage(list)]);
     await t.q(`UPDATE orders SET status='arrived', arrived_notified_at=now() WHERE id=$1`, [orderId]);
   });
   return { ok: true };
 }
 app.post('/api/orders/:id/arrived', async (req, res) => {
-  const r = await pingArrived(int(req.params.id));
+  const id = int(req.params.id);
+  const r = await pingArrived(id);
   if (r.error) return res.status(400).json(r);
-  later(() => deliverOutbox());
-  res.json({ ...r, bot: await botStatus() });
+  res.json({ ...r, dmFailed: await sendNow(id), bot: await botStatus() });
 });
 app.post('/api/batches/:id/arrived', async (req, res) => {
   // Ping everyone on a sealed order who hasn't been told yet.

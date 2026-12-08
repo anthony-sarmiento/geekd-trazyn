@@ -88,6 +88,7 @@ ALTER TABLE order_items ADD COLUMN IF NOT EXISTS out_of_stock    BOOLEAN NOT NUL
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS oos_notified_at TIMESTAMPTZ;
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS created_at      TIMESTAMPTZ NOT NULL DEFAULT now();
 
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS order_id INTEGER;  -- which customer's order the DM is about (shows "DM failed" there)
 ALTER TABLE outbox ADD COLUMN IF NOT EXISTS tone TEXT;   -- 'out' | 'back' | 'shipped' | 'arrived' (sets the DM colour)
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipped_notified_at TIMESTAMPTZ;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS arrived_notified_at TIMESTAMPTZ;
