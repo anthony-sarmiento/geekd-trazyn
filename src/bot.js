@@ -75,7 +75,8 @@ const orderEmbed = (order, title) => new EmbedBuilder().setColor(GREEN).setTitle
   .setDescription(order.items.length ? order.items.map(itemLine).join('\n') : '*No items.*')
   .setFooter({ text: `Pickup name: ${order.irl_name} • Canoptek Wraith` });
 
-const productLabel = p => `${prodName(p)}${p.code ? ` · ${p.code}` : ''}`.slice(0, 100);
+// Customers only ever see product names: no prices, no distributor short codes.
+const productLabel = p => prodName(p).slice(0, 100);
 
 /** Work out what the player meant: an autocomplete pick ("p:123"), or text we fuzzy-match against the GW sheet. */
 async function interpret(value) {
@@ -99,8 +100,7 @@ function confirmView(id) {
   const p = pending.get(id);
   const embed = new EmbedBuilder().setColor(AMBER).setTitle('⟁ Confirm your request');
   if (p.product) {
-    embed.setDescription(`You are requesting: **${prodName(p.product)}** ×${p.qty}?`)
-      .addFields({ name: 'Code', value: p.product.code || '—', inline: true }, { name: 'Faction', value: p.product.category || '—', inline: true });
+    embed.setDescription(`You are requesting: **${prodName(p.product)}** ×${p.qty}?`);
   } else {
     embed.setDescription(`You are requesting: **“${p.typed}”** ×${p.qty}?\n\n*This isn't on the GW list, so staff will check it before ordering.*`);
   }
@@ -114,7 +114,7 @@ function confirmView(id) {
 
 function alternativesView(id) {
   const p = pending.get(id);
-  const options = p.alts.slice(0, 5).map(a => ({ label: prodName(a).slice(0, 100), description: [a.code, a.category].filter(Boolean).join(' · ').slice(0, 100) || undefined, value: `p:${a.id}` }));
+  const options = p.alts.slice(0, 5).map(a => ({ label: prodName(a).slice(0, 100), value: `p:${a.id}` }));
   if (!p.picked && p.product) options.push({ label: `None of these — request “${p.typed}” as written`.slice(0, 100), value: 'free' });
   options.push({ label: 'Cancel this request', value: 'cancel' });
   const menu = new StringSelectMenuBuilder().setCustomId(`wr:s:${id}`).setPlaceholder('Did you mean…').addOptions(options);
