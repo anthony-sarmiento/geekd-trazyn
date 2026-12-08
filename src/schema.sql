@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS order_log (
 );
 CREATE INDEX IF NOT EXISTS idx_order_log_user ON order_log (discord_id, created_at);
 
+-- v4: the bot runs on Vercel (no long-running process), so short-lived state lives here.
+-- A /order waiting on Confirm/Deny (or on the "what's your name?" pop-up).
+CREATE TABLE IF NOT EXISTS pending_requests (
+  id         TEXT PRIMARY KEY,
+  discord_id TEXT NOT NULL,
+  data       JSONB NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+-- Last /order per person, for the 10-second cooldown.
+CREATE TABLE IF NOT EXISTS rate_limits (
+  discord_id    TEXT PRIMARY KEY,
+  last_order_at TIMESTAMPTZ NOT NULL
+);
+
 -- Supabase exposes the public schema through its REST API. Turning on RLS with no policies
 -- blocks that path entirely; our app connects as the database owner, which bypasses RLS.
 ALTER TABLE products      ENABLE ROW LEVEL SECURITY;
@@ -111,3 +125,5 @@ ALTER TABLE customers     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE outbox        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bot_heartbeat ENABLE ROW LEVEL SECURITY;
 ALTER TABLE order_log     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pending_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rate_limits   ENABLE ROW LEVEL SECURITY;

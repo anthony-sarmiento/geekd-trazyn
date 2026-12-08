@@ -1,7 +1,6 @@
-// Local all-in-one: website on http://localhost:3000 plus the Discord bot.
+// Local development: the website plus the Discord interactions endpoint on http://localhost:3000.
+// In production both run on Vercel (api/index.js).
 import 'dotenv/config';
 import { startWeb } from './web.js';
-import { startBot } from './bot.js';
 
 startWeb();
-startBot().catch(e => console.error('[bot] failed to start:', e.message));

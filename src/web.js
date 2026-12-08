@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { q, one, tx, openBatch, ordersWhere, storeLinesForBatch, searchProducts, addCustomerItem, invalidateCatalog } from './db.js';
 import { importCsv } from './catalog.js';
 import { customerName } from './names.js';
+import { handleInteraction, verifySignature, later } from './interactions.js';
+import { deliverOutbox } from './discord.js';
 import { ownerDoc, distributorDoc, staffDoc } from './docs.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -38,13 +40,22 @@ const num = v => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : 
 const productById = id => (id ? one(`SELECT * FROM products WHERE id=$1`, [int(id)]) : null);
 
 async function botStatus() {
-  const hb = await one(`SELECT tag, seen_at FROM bot_heartbeat WHERE id=1`);
-  if (!hb) return 'never connected';
-  return Date.now() - new Date(hb.seen_at).getTime() < 90_000 ? `online as ${hb.tag}` : 'offline';
+  if (!process.env.DISCORD_TOKEN || !process.env.DISCORD_PUBLIC_KEY) return 'not configured';
+  const failed = await one(`SELECT COUNT(*) AS n FROM outbox WHERE status='failed' AND created_at > now() - interval '1 day'`);
+  return failed.n ? `online · ${failed.n} DM(s) failed today` : 'online';
 }
 
 export const app = express();
 app.disable('x-powered-by');
+
+// ---- Discord interactions endpoint (the bot). Must read the raw body to check Discord's signature. ----
+app.post('/interactions', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? ''));
+  if (!verifySignature(raw, req.get('x-signature-ed25519'), req.get('x-signature-timestamp'))) {
+    return res.status(401).send('invalid request signature');
+  }
+  res.json(await handleInteraction(JSON.parse(raw.toString('utf8'))));
+});
 app.use(express.json({ limit: '4mb' }));
 app.use(express.text({ limit: '4mb', type: 'text/*' }));
 
@@ -190,6 +201,7 @@ app.post('/api/items/:id/out-of-stock', async (req, res) => {
     if (message) await t.q(`INSERT INTO outbox (discord_id, message, tone) VALUES ($1,$2,$3)`,
       [it.discord_id, `**${item} ×${it.qty}**\n\n${message}`, tone]);
   });
+  if (message) later(() => deliverOutbox());
   res.json({ ok: true, notified: !!message, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
 });
 
@@ -254,6 +266,7 @@ app.post('/api/batch/submit', async (req, res) => {
     }
   });
   await openBatch();
+  if (notified) later(() => deliverOutbox(100));
   res.json({ submitted: batch.id, carried, notified, bot: notified ? await botStatus() : undefined });
 });
 app.get('/api/batches', async (req, res) => {
@@ -284,6 +297,7 @@ async function pingArrived(orderId) {
 app.post('/api/orders/:id/arrived', async (req, res) => {
   const r = await pingArrived(int(req.params.id));
   if (r.error) return res.status(400).json(r);
+  later(() => deliverOutbox());
   res.json({ ...r, bot: await botStatus() });
 });
 app.post('/api/batches/:id/arrived', async (req, res) => {
@@ -291,6 +305,7 @@ app.post('/api/batches/:id/arrived', async (req, res) => {
   const orders = await q(`SELECT id FROM orders WHERE batch_id=$1 AND discord_id NOT LIKE 'manual:%' AND arrived_notified_at IS NULL`, [int(req.params.id)]);
   let sent = 0;
   for (const o of orders) if ((await pingArrived(o.id)).ok) sent++;
+  if (sent) later(() => deliverOutbox(100));
   res.json({ ok: true, sent, bot: await botStatus() });
 });
 // ---- documents ----
