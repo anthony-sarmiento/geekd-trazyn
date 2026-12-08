@@ -73,8 +73,8 @@ app.set('trust proxy', true); // Vercel's proxy sets X-Forwarded-For; needed for
 
 // Browser security headers. No inline scripts anywhere, so scripts are locked to this site.
 const CSP = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:",
-  "connect-src 'self'", "font-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "img-src 'self' data:",
+  "connect-src 'self'", "font-src 'self' https://fonts.gstatic.com", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join('; ');
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', CSP);
