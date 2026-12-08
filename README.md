@@ -32,6 +32,6 @@ Everything runs on Vercel. Discord sends each slash command and button press to 
 1. Push this folder to a GitHub repository and import it at vercel.com. No build settings are needed.
 2. Under **Settings → Environment Variables**, add `DATABASE_URL`, `ADMIN_PASSWORD`, `SESSION_SECRET` (a long random string), `STORE_TIMEZONE`, `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_PUBLIC_KEY` and `DISCORD_GUILD_ID`.
 3. Deploy. If `ADMIN_PASSWORD` isn't set, the deployed site refuses all logins.
-4. Run `npm run register -- https://<your-site>.vercel.app` once. It registers the slash commands and points Discord's **Interactions Endpoint URL** at the site. Run it again only when the commands change.
+4. Run `npm run register -- https://<your-site>.vercel.app` once. It registers the slash commands in every server the bot is in and points Discord's **Interactions Endpoint URL** at the site. Run it again when the commands change or after inviting the bot to another server.
 
 Locally, `npm start` runs the website at http://localhost:3000.

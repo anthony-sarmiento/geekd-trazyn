@@ -1,17 +1,19 @@
 // One-time Discord setup: registers the slash commands and points Discord at the Vercel endpoint.
 //   npm run register -- https://canoptekwraith.vercel.app
-// Run it again whenever the commands change. (Uses DISCORD_TOKEN / DISCORD_CLIENT_ID / DISCORD_GUILD_ID from .env.)
+// Run it again whenever the commands change. Commands are added to every server the bot is in (instantly), so run it again after inviting the bot somewhere new.
 import 'dotenv/config';
 import { COMMANDS } from '../src/interactions.js';
 import { discord } from '../src/discord.js';
 import { pool } from '../src/db.js';
 
 const site = process.argv[2]?.replace(/\/+$/, '');
-const { DISCORD_CLIENT_ID: appId, DISCORD_GUILD_ID: guildId } = process.env;
+const appId = process.env.DISCORD_CLIENT_ID;
 try {
-  const route = guildId ? `/applications/${appId}/guilds/${guildId}/commands` : `/applications/${appId}/commands`;
-  const cmds = await discord('PUT', route, COMMANDS);
-  console.log(`Registered ${cmds.length} slash commands ${guildId ? 'to your server' : 'globally'}.`);
+  const guilds = await discord('GET', '/users/@me/guilds');
+  for (const g of guilds) {
+    const cmds = await discord('PUT', `/applications/${appId}/guilds/${g.id}/commands`, COMMANDS);
+    console.log(`Registered ${cmds.length} slash commands in ${g.name}.`);
+  }
   if (site) {
     // Discord immediately sends a signed test request to this URL and refuses it if verification fails.
     const app = await discord('PATCH', '/applications/@me', { interactions_endpoint_url: `${site}/interactions` });
