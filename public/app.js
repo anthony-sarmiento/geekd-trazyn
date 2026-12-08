@@ -124,7 +124,7 @@ function itemCells(i, oosDmFailed = false) {
 // ---------- DMs Discord refused ----------
 const DM_KIND = { out: 'Out-of-stock', back: 'Back-in-stock', shipped: 'Shipped', arrived: 'Arrived' };
 function dmWhy(err = '') {
-  if (err.includes('50278')) return 'They share no server with the bot, or have Direct Messages turned off for that server. Ask them to join Rollin’ Ones (or turn DMs on in the server’s Privacy Settings), then press Resend.';
+  if (err.includes('50278')) return 'They have Direct Messages turned off for every server they share with the bot. Ask them to turn on Allow direct messages from server members in that server’s Privacy Settings, then press Resend.';
   if (err.includes('50007')) return 'They have DMs from server members turned off, or have blocked the bot. Ask them to open their DMs, then press Resend.';
   return err || 'Discord refused the message.';
 }
