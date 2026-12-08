@@ -8,7 +8,8 @@
     "start": "node src/index.js",
     "bot": "node src/bot.js",
     "web": "node -e \"import('dotenv/config').then(()=>import('./src/web.js')).then(m=>m.startWeb())\"",
-    "db:setup": "node scripts/setup-db.js"
+    "db:setup": "node scripts/setup-db.js",
+    "import": "node scripts/import-catalog.js"
   },
   "engines": {
     "node": ">=20"

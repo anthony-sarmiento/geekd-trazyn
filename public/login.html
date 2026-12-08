@@ -14,13 +14,14 @@
     .gate input { width: 100%; margin: 1.2rem 0 .8rem; text-align: center; }
     .gate button { width: 100%; padding: .7rem; }
     .bad { color: var(--danger); min-height: 1.2em; }
+    .code-prompt { font-family: 'Orbitron', sans-serif; letter-spacing: .25em; color: var(--metal); font-size: .75rem; }
   </style>
 </head>
 <body>
   <form class="panel gate" method="post" action="/login">
     <img src="/favicon.svg" alt="">
     <h1>CANOPTEK WRAITH</h1>
-    <div class="hint">The tomb stirs. State your access code.</div>
+    <div class="hint code-prompt">STATE YOUR ACCESS CODE</div>
     <input type="password" name="password" placeholder="Password" autofocus required>
     <div class="bad" id="bad"></div>
     <button class="primary">Awaken</button>

@@ -77,6 +77,25 @@ CREATE TABLE IF NOT EXISTS bot_heartbeat (
   seen_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- v2: richer catalog from the GW trade range sheet, out-of-stock flags, and per-user order log for rate limits.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS raw_name TEXT;          -- name exactly as on the GW sheet
+ALTER TABLE products ADD COLUMN IF NOT EXISTS retail   NUMERIC(10,2); -- US retail (price = US trade)
+ALTER TABLE products ADD COLUMN IF NOT EXISTS system   TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode  TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS release  TEXT;
+
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS out_of_stock    BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS oos_notified_at TIMESTAMPTZ;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS created_at      TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- Every confirmed /order, for the "5 per day" limit.
+CREATE TABLE IF NOT EXISTS order_log (
+  id         SERIAL PRIMARY KEY,
+  discord_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_order_log_user ON order_log (discord_id, created_at);
+
 -- Supabase exposes the public schema through its REST API. Turning on RLS with no policies
 -- blocks that path entirely; our app connects as the database owner, which bypasses RLS.
 ALTER TABLE products      ENABLE ROW LEVEL SECURITY;
@@ -87,3 +106,4 @@ ALTER TABLE store_lines   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customers     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE outbox        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bot_heartbeat ENABLE ROW LEVEL SECURITY;
+ALTER TABLE order_log     ENABLE ROW LEVEL SECURITY;

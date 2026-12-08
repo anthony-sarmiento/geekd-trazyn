@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Canoptek Wraith — Order Tomb</title>
+  <title>Canoptek Wraith — Order Archive</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -15,7 +15,6 @@
   </div>
   <nav>
     <button class="tab active" data-view="current">Current Order</button>
-    <button class="tab" data-view="pickups">Pickups</button>
     <button class="tab" data-view="catalog">Catalog</button>
     <button class="tab" data-view="archive">Archive</button>
   </nav>
@@ -28,62 +27,57 @@
     <div class="stats">
       <div class="stat"><b id="stCustomers">0</b><span>Customers</span></div>
       <div class="stat"><b id="stItems">0</b><span>Models / paints</span></div>
-      <div class="stat"><b id="stTotal">$0</b><span>Order total</span></div>
-      <div class="stat"><b id="stWarn">0</b><span>Need attention</span></div>
+      <div class="stat"><b id="stTotal">$0.00</b><span>Order total (trade)</span></div>
+      <div class="stat warn"><b id="stWarn">0</b><span>Need a catalog match</span></div>
+      <div class="stat oos"><b id="stOos">0</b><span>Out of stock</span></div>
     </div>
 
-    <div class="grid2">
-      <div>
-        <div class="panel">
-          <div class="panel-head"><h2>Customer Requests</h2><span class="spacer"></span><span class="hint" id="batchLabel"></span></div>
-          <div class="row" style="margin-bottom:1rem">
-            <input id="newName" placeholder="Real name" class="grow">
-            <input id="newHandle" placeholder="Discord handle / phone" class="grow">
-            <div class="picker grow" id="newPicker"></div>
-            <input id="newQty" type="number" min="1" value="1">
-            <button class="primary" id="addOrder">Add</button>
-          </div>
-          <div id="orders"></div>
+    <div class="layout">
+      <div class="panel requests">
+        <div class="panel-head"><h2>Customer Requests</h2><span class="spacer"></span><span class="hint" id="batchLabel"></span></div>
+        <div class="row add-row">
+          <input id="newName" placeholder="Real name" class="grow">
+          <input id="newHandle" placeholder="Discord handle / phone" class="grow">
+          <div class="picker grow2" id="newPicker"></div>
+          <input id="newQty" type="number" min="1" value="1">
+          <button class="primary" id="addOrder">Add</button>
+        </div>
+        <div class="table-wrap">
+          <table class="req">
+            <thead><tr><th>Customer</th><th>Discord / Phone</th><th>Item</th><th>Code</th><th class="num">Qty</th><th class="num">Trade</th><th>Paid</th><th></th></tr></thead>
+            <tbody id="orders"></tbody>
+          </table>
         </div>
       </div>
 
-      <div>
+      <aside>
         <div class="panel">
           <div class="panel-head"><h2>Generate Documents</h2></div>
-          <p class="hint">Each opens a printable page with a one-click copy for Google Docs.</p>
           <div class="gen">
-            <a class="btn primary" href="/docs/current/owner" target="_blank">Owner Order (prices + total)</a>
-            <a class="btn primary" href="/docs/current/distributor" target="_blank">Distributor Codes</a>
-            <a class="btn primary" href="/docs/current/staff" target="_blank">Staff Pickup List</a>
+            <a class="btn primary" href="/docs/current/owner" target="_blank">Owner Order <small>prices + total</small></a>
+            <a class="btn primary" href="/docs/current/distributor" target="_blank">Distributor <small>short codes + qty</small></a>
+            <a class="btn primary" href="/docs/current/staff" target="_blank">Staff Pickup List <small>names + paid</small></a>
           </div>
-          <hr style="border-color:var(--edge);margin:1.1rem 0">
-          <p class="hint">Once the order is placed with the distributor, seal it. Customers move to <b>Pickups</b> and a new order opens for <code>/order</code>.</p>
-          <button class="danger" id="submitBatch" style="width:100%">Seal &amp; submit this order</button>
+          <p class="hint">Out-of-stock items are left off all three.</p>
+          <button class="danger seal" id="submitBatch">Seal &amp; submit this order</button>
+          <p class="hint">Do this after ordering from the distributor. Out-of-stock requests carry over to the next order.</p>
         </div>
 
         <div class="panel">
-          <div class="panel-head"><h2>Store Restock</h2></div>
-          <p class="hint">Items for the shelves (paints etc.) — appear under STORE on the owner doc.</p>
-          <div class="row" style="margin-bottom:.8rem">
-            <div class="picker grow" id="storePicker"></div>
-            <input id="storeQty" type="number" min="1" value="1">
-            <button class="primary" id="addStore">Add</button>
-          </div>
-          <table id="storeTable"></table>
+          <div class="panel-head"><h2>Wraith Status</h2></div>
+          <dl class="readout">
+            <dt>Bot</dt><dd id="roBot">…</dd>
+            <dt>Catalog</dt><dd id="roCatalog">…</dd>
+            <dt>Order open since</dt><dd id="roSince">…</dd>
+            <dt>Player limits</dt><dd>5/day · 1 per 10s</dd>
+          </dl>
         </div>
-      </div>
-    </div>
-  </section>
 
-  <!-- ================= PICKUPS ================= -->
-  <section id="view-pickups" class="hidden">
-    <div class="panel">
-      <div class="panel-head">
-        <h2>Awaiting Collection</h2><span class="spacer"></span>
-        <input id="pickupSearch" placeholder="Search name, handle or item…" style="min-width:260px">
-        <label class="check"><input type="checkbox" id="showCollected"> show collected</label>
-      </div>
-      <div id="pickups"></div>
+        <div class="panel grow-panel">
+          <div class="panel-head"><h2>Recent Signals</h2></div>
+          <ul class="feed" id="feed"></ul>
+        </div>
+      </aside>
     </div>
   </section>
 
@@ -92,23 +86,23 @@
     <div class="panel">
       <div class="panel-head">
         <h2>Product Catalog</h2><span class="hint" id="catCount"></span><span class="spacer"></span>
-        <input id="catSearch" placeholder="Search…" style="min-width:240px">
+        <input id="catSearch" placeholder="Search — typos are fine…" style="min-width:280px">
       </div>
       <div class="row" style="margin-bottom:1rem">
         <input id="pName" placeholder="Product name" class="grow">
         <input id="pCode" placeholder="Short code" style="width:9rem">
-        <input id="pPrice" placeholder="Price" style="width:6rem">
-        <input id="pCat" placeholder="Category / faction" style="width:11rem">
+        <input id="pPrice" placeholder="Trade price" style="width:7rem">
+        <input id="pCat" placeholder="Faction" style="width:11rem">
         <button class="primary" id="addProduct">Add product</button>
       </div>
-      <table id="catTable"></table>
+      <div class="table-wrap tall"><table id="catTable"></table></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Import from Spreadsheet</h2></div>
-      <p class="hint">In Google Sheets: select the columns (including the header row) and paste below, or use <i>File → Download → CSV</i> and choose the file.
-        Columns are detected by header (Name / Code / Price / Category). Re-importing updates existing products by code.</p>
+      <div class="panel-head"><h2>Import the GW Trade Range Sheet</h2></div>
+      <p class="hint">Open the weekly sheet in Google Sheets → <i>File → Download → Comma-separated values (.csv)</i> and choose it below (or select all and paste).
+        Columns are found by header — <b>Short Code</b>, <b>Description</b>, <b>US/$ Trade</b>, <b>US/$ Retail</b>, <b>Race</b>. Re-importing updates prices by short code; existing orders are untouched.</p>
       <div class="row" style="margin-bottom:.6rem"><input type="file" id="csvFile" accept=".csv,.tsv,.txt"></div>
-      <textarea id="csvText" placeholder="Name&#9;Code&#9;Price&#10;Khorne Red&#9;22-02&#9;4.55"></textarea>
+      <textarea id="csvText" placeholder="Short Code&#9;Description&#9;US/$ Retail&#9;US/$ Trade&#10;49-06&#9;NECRONS: NECRON WARRIORS&#9;55.00&#9;30.25"></textarea>
       <div class="row" style="margin-top:.6rem"><button class="primary" id="importCsv">Import</button><span id="importResult" class="hint"></span></div>
     </div>
   </section>

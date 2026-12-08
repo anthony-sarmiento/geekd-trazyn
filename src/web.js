@@ -4,7 +4,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { q, one, tx, openBatch, ordersWhere, storeLinesForBatch, searchProducts, addCustomerItem } from './db.js';
+import { q, one, tx, openBatch, ordersWhere, searchProducts, addCustomerItem, invalidateCatalog } from './db.js';
 import { importCsv } from './catalog.js';
 import { ownerDoc, distributorDoc, staffDoc } from './docs.js';
 
@@ -69,13 +69,19 @@ app.use(express.static(PUBLIC));
 // ---- state ----
 app.get('/api/state', async (req, res) => {
   const batch = await openBatch();
-  const [orders, store, bot, count] = await Promise.all([
+  const [orders, bot, count, recent] = await Promise.all([
     ordersWhere('batch_id=$1', [batch.id]),
-    storeLinesForBatch(batch.id),
     botStatus(),
     one(`SELECT COUNT(*) AS n FROM products WHERE active`),
+    q(`SELECT i.qty, i.created_at, COALESCE(p.name, i.request) AS item, o.irl_name
+       FROM order_items i JOIN orders o ON o.id = i.order_id LEFT JOIN products p ON p.id = i.product_id
+       WHERE o.batch_id = $1 ORDER BY i.created_at DESC LIMIT 8`, [batch.id]),
   ]);
-  res.json({ batch, orders, store, bot, productCount: count.n });
+  // Compare unmatched requests against the GW sheet and offer the closest products.
+  for (const o of orders) for (const i of o.items) {
+    if (!i.product_id) i.suggestions = (await searchProducts(i.request, 3)).map(p => ({ id: p.id, name: p.name, code: p.code, price: p.price }));
+  }
+  res.json({ batch, orders, bot, productCount: count.n, recent });
 });
 
 // ---- catalog ----
@@ -87,6 +93,7 @@ app.post('/api/products', async (req, res) => {
   if (!name?.trim()) return res.status(400).json({ error: 'Name is required' });
   const r = await one(`INSERT INTO products (name, code, price, category) VALUES ($1,$2,$3,$4) RETURNING id`,
     [name.trim(), code?.trim() || null, num(price), category?.trim() || null]);
+  invalidateCatalog();
   res.json(r);
 });
 app.put('/api/products/:id', async (req, res) => {
@@ -94,15 +101,17 @@ app.put('/api/products/:id', async (req, res) => {
   if (!name?.trim()) return res.status(400).json({ error: 'Name is required' });
   await q(`UPDATE products SET name=$1, code=$2, price=$3, category=$4 WHERE id=$5`,
     [name.trim(), code?.trim() || null, num(price), category?.trim() || null, int(req.params.id)]);
+  invalidateCatalog();
   res.json({ ok: true });
 });
 app.delete('/api/products/:id', async (req, res) => {
   // Soft-delete so past orders keep their names and prices.
   await q(`UPDATE products SET active=FALSE WHERE id=$1`, [int(req.params.id)]);
+  invalidateCatalog();
   res.json({ ok: true });
 });
 app.post('/api/products/import', async (req, res) => {
-  try { res.json(await importCsv(typeof req.body === 'string' ? req.body : req.body.csv)); }
+  try { const r = await importCsv(typeof req.body === 'string' ? req.body : req.body.csv); invalidateCatalog(); res.json(r); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -146,50 +155,53 @@ app.delete('/api/items/:id', async (req, res) => {
   });
   res.json({ ok: true });
 });
-app.post('/api/orders/:id/notify', async (req, res) => {
-  const o = await one(`SELECT * FROM orders WHERE id=$1`, [int(req.params.id)]);
-  if (!o) return res.status(404).json({ error: 'No such order' });
-  if (!o.discord_id || o.discord_id.startsWith('manual:')) return res.status(400).json({ error: 'This order was added by hand — no Discord account to message.' });
-  const msg = req.body?.message || `Greetings, ${o.irl_name}. Your special order has arrived at the store and awaits collection.`;
-  // The bot on the store PC picks this up from the outbox and sends the DM.
-  await q(`INSERT INTO outbox (discord_id, message) VALUES ($1,$2)`, [o.discord_id, msg]);
-  res.json({ ok: true, queued: true, bot: await botStatus() });
-});
+// ---- out of stock ----
+export const OOS_MESSAGE = 'Your order has been received, but is currently out of stock on the GW website, I will approach you when updates arrive';
+app.post('/api/items/:id/out-of-stock', async (req, res) => {
+  const it = await one(`
+    SELECT i.*, o.discord_id, o.irl_name, COALESCE(p.name, i.request) AS item
+    FROM order_items i JOIN orders o ON o.id = i.order_id LEFT JOIN products p ON p.id = i.product_id
+    WHERE i.id=$1`, [int(req.params.id)]);
+  if (!it) return res.status(404).json({ error: 'No such item' });
+  const outOfStock = req.body?.out_of_stock !== false;
+  const fromDiscord = it.discord_id && !it.discord_id.startsWith('manual:');
+  // Only message the customer the first time an item is marked out of stock.
+  const notify = outOfStock && fromDiscord && !it.oos_notified_at;
+  await tx(async t => {
+    await t.q(`UPDATE order_items SET out_of_stock=$1, oos_notified_at = CASE WHEN $2 THEN now() ELSE oos_notified_at END WHERE id=$3`,
+      [outOfStock, notify, it.id]);
+    if (notify) await t.q(`INSERT INTO outbox (discord_id, message) VALUES ($1,$2)`,
+      [it.discord_id, `**${it.item} ×${it.qty}**
 
-// ---- store restock lines ----
-app.post('/api/store', async (req, res) => {
-  const { product_id, request, qty } = req.body;
-  const p = await productById(product_id);
-  if (!p && !request?.trim()) return res.status(400).json({ error: 'Pick a product' });
-  const batch = await openBatch();
-  const n = Math.max(1, int(qty) || 1);
-  const existing = p && await one(`SELECT id FROM store_lines WHERE batch_id=$1 AND product_id=$2`, [batch.id, p.id]);
-  if (existing) await q(`UPDATE store_lines SET qty=qty+$1 WHERE id=$2`, [n, existing.id]);
-  else await q(`INSERT INTO store_lines (batch_id, product_id, request, qty) VALUES ($1,$2,$3,$4)`, [batch.id, p?.id ?? null, p?.name || request.trim(), n]);
-  res.json({ ok: true });
-});
-app.put('/api/store/:id', async (req, res) => {
-  const s = await one(`SELECT * FROM store_lines WHERE id=$1`, [int(req.params.id)]);
-  if (!s) return res.status(404).json({ error: 'No such line' });
-  const qty = req.body.qty !== undefined ? int(req.body.qty) : s.qty;
-  const pid = req.body.product_id !== undefined ? int(req.body.product_id) : s.product_id;
-  await q(`UPDATE store_lines SET qty=$1, product_id=$2 WHERE id=$3`, [Math.max(1, qty || 1), pid, s.id]);
-  res.json({ ok: true });
-});
-app.delete('/api/store/:id', async (req, res) => {
-  await q(`DELETE FROM store_lines WHERE id=$1`, [int(req.params.id)]);
-  res.json({ ok: true });
+${OOS_MESSAGE}`]);
+  });
+  res.json({ ok: true, notified: notify, bot: notify ? await botStatus() : undefined, manual: outOfStock && !fromDiscord });
 });
 
 // ---- batches ----
 app.post('/api/batch/submit', async (req, res) => {
   const batch = await openBatch();
+  let carried = 0;
   await tx(async t => {
     await t.q(`UPDATE batches SET status='submitted', submitted_at=now() WHERE id=$1`, [batch.id]);
     await t.q(`UPDATE orders SET status='ordered' WHERE batch_id=$1 AND status='requested'`, [batch.id]);
+    // Out-of-stock requests weren't ordered: carry them into the next order so they aren't forgotten.
+    const oos = await t.q(`SELECT i.id, o.id AS order_id, o.irl_name, o.discord_handle, o.discord_id, o.prepaid
+      FROM order_items i JOIN orders o ON o.id=i.order_id WHERE o.batch_id=$1 AND i.out_of_stock`, [batch.id]);
+    if (oos.length) {
+      const next = await t.one(`INSERT INTO batches (status) VALUES ('open') RETURNING id`);
+      for (const i of oos) {
+        const o = await t.one(`INSERT INTO orders (batch_id, irl_name, discord_handle, discord_id, prepaid) VALUES ($1,$2,$3,$4,$5)
+          ON CONFLICT (batch_id, discord_id) DO UPDATE SET irl_name=excluded.irl_name RETURNING id`,
+        [next.id, i.irl_name, i.discord_handle, i.discord_id, i.prepaid]);
+        await t.q(`UPDATE order_items SET order_id=$1 WHERE id=$2`, [o.id, i.id]);
+        carried++;
+      }
+      await t.q(`DELETE FROM orders o WHERE o.batch_id=$1 AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_id=o.id)`, [batch.id]);
+    }
   });
   await openBatch();
-  res.json({ submitted: batch.id });
+  res.json({ submitted: batch.id, carried });
 });
 app.get('/api/batches', async (req, res) => {
   res.json(await q(`
@@ -197,10 +209,6 @@ app.get('/api/batches', async (req, res) => {
            (SELECT COUNT(*) FROM store_lines s WHERE s.batch_id=b.id) AS store_lines
     FROM batches b WHERE b.status='submitted' ORDER BY b.id DESC`));
 });
-app.get('/api/pickups', async (req, res) => {
-  res.json(await ordersWhere(`status IN ('ordered','arrived') OR (status='picked_up' AND created_at > now() - interval '30 days')`));
-});
-
 // ---- documents ----
 const docRoute = fn => async (req, res) => {
   const batchId = req.params.batch === 'current' ? (await openBatch()).id : int(req.params.batch);

@@ -1,6 +1,7 @@
 // Postgres (Supabase) storage shared by the website on Vercel and the bot on the store PC.
 import pg from 'pg';
 import fs from 'node:fs';
+import { buildIndex, fuzzySearch } from './fuzzy.js';
 
 // Return NUMERIC and COUNT(*) values as JS numbers instead of strings.
 pg.types.setTypeParser(1700, v => (v === null ? null : parseFloat(v)));
@@ -51,7 +52,8 @@ export async function openBatch() {
 }
 
 const ITEM_SELECT = `
-  SELECT i.id, i.order_id, i.product_id, i.request, i.qty, p.name AS product_name, p.code, p.price
+  SELECT i.id, i.order_id, i.product_id, i.request, i.qty, i.out_of_stock, i.oos_notified_at, i.created_at,
+         p.name AS product_name, p.code, p.price
   FROM order_items i LEFT JOIN products p ON p.id = i.product_id`;
 
 export const itemsForOrder = orderId => q(`${ITEM_SELECT} WHERE i.order_id=$1 ORDER BY i.id`, [orderId]);
@@ -70,17 +72,22 @@ export const storeLinesForBatch = batchId => q(`
   FROM store_lines s LEFT JOIN products p ON p.id = s.product_id
   WHERE s.batch_id=$1 ORDER BY s.id`, [batchId]);
 
+// The catalog is kept in memory for fast, typo-tolerant search (refreshed every minute).
+let catalogCache = null, catalogLoadedAt = 0, catalogLoading = null;
+export async function catalogIndex(maxAgeMs = 60_000) {
+  if (catalogCache && Date.now() - catalogLoadedAt < maxAgeMs) return catalogCache;
+  catalogLoading ??= q(`SELECT id, name, raw_name, code, price, retail, category, system FROM products WHERE active`)
+    .then(rows => { catalogCache = buildIndex(rows); catalogLoadedAt = Date.now(); return catalogCache; })
+    .finally(() => { catalogLoading = null; });
+  return catalogLoading;
+}
+export function invalidateCatalog() { catalogLoadedAt = 0; }
+
+/** Fuzzy product search; each result carries a `score` (>= ~0.6 is a confident match). */
 export async function searchProducts(text, limit = 25) {
   text = (text || '').trim();
   if (!text) return q(`SELECT * FROM products WHERE active ORDER BY lower(name) LIMIT $1`, [limit]);
-  // Every word must appear in the name, code or category.
-  const words = text.split(/\s+/).filter(Boolean).slice(0, 8);
-  const clause = words.map((_, i) => `(name ILIKE $${i + 1} OR code ILIKE $${i + 1} OR category ILIKE $${i + 1})`).join(' AND ');
-  const params = words.map(w => `%${w.replace(/[\\%_]/g, '\\$&')}%`);
-  const n = params.length;
-  return q(`SELECT * FROM products WHERE active AND ${clause}
-    ORDER BY (name ILIKE $${n + 1}) DESC, length(name), lower(name) LIMIT $${n + 2}`,
-  [...params, `${text.replace(/[\\%_]/g, '\\$&')}%`, limit]);
+  return fuzzySearch(await catalogIndex(), text, limit).map(r => ({ ...r.product, score: r.score }));
 }
 
 /** Find or create this customer's order in the open batch, then add an item (merging duplicates). */

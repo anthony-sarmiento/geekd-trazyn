@@ -1,3 +1,9 @@
 node_modules/
 .env
 .vercel/
+
+.vercel
+.env*
+
+!.env.example
+catalog/
