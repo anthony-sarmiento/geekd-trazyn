@@ -52,11 +52,14 @@ async function sendNow(orderId) {
   return last?.status === 'failed';
 }
 
-// Attach the DMs Discord refused (and that haven't been resent successfully) to each order.
+// Attach each order's newest DM if Discord refused it. Older failures are superseded by whatever was
+// sent after them (e.g. out of stock → back in stock), so only the latest one is offered for resending.
 async function withDmFailures(orders) {
   if (!orders.length) return orders;
-  const failed = await q(`SELECT id, order_id, tone, error, created_at FROM outbox
-    WHERE status='failed' AND order_id = ANY($1) ORDER BY id`, [orders.map(o => o.id)]);
+  const failed = await q(`SELECT * FROM (
+      SELECT DISTINCT ON (order_id) id, order_id, tone, error, status, created_at FROM outbox
+      WHERE order_id = ANY($1) ORDER BY order_id, id DESC) latest
+    WHERE status='failed'`, [orders.map(o => o.id)]);
   for (const o of orders) o.dm_failed = failed.filter(f => f.order_id === o.id);
   return orders;
 }
