@@ -377,6 +377,7 @@ async function loadArchive() {
         <a class="btn" target="_blank" href="/docs/${b.id}/distributor">Distributor</a>
         <a class="btn" target="_blank" href="/docs/${b.id}/staff">Staff</a>
         <button class="primary pingall">Arrived — ping everyone</button>
+        <button class="ghost danger delbatch" title="Delete this sealed order from the archive">🗑</button>
       </div>
       <div class="sealed-body hidden"></div>
     </div>`).join('')
@@ -393,7 +394,8 @@ async function loadSealedOrders(block) {
       <td>${o.shipped_notified_at ? '<span class="ok">✓ sent</span>' : '<span class="muted">—</span>'}</td>
       <td class="actions">${!fromDiscord(o) ? '<span class="muted">No Discord</span>'
         : o.arrived_notified_at ? `<span class="ok">✓ pinged ${new Date(o.arrived_notified_at).toLocaleDateString()}</span> <button class="ping">Ping again</button>`
-        : '<button class="primary ping">Ping: arrived</button>'}</td></tr>`).join('')}</tbody></table>`
+        : '<button class="primary ping">Ping: arrived</button>'}
+        <button class="ghost danger delorder" title="Delete this customer from the archived order">✕</button></td></tr>`).join('')}</tbody></table>`
     : '<div class="empty">No customers on this order.</div>';
   body.classList.remove('hidden');
   block.querySelector('.toggle').textContent = '▾';
@@ -415,6 +417,21 @@ $('#archive').addEventListener('click', run(async e => {
     const r = await api('POST', `/api/orders/${tr.dataset.order}/arrived`);
     await loadSealedOrders(block);
     toast(...dmToast(r, `${who} pinged`, who));
+  } else if (btn.classList.contains('delbatch')) {
+    const n = block.querySelector('.sealed-head .muted:nth-of-type(2)')?.textContent || '';
+    if (!confirm(`Permanently delete sealed order #${block.dataset.batch} (${n}) from the archive?
+
+Its customers, items, shelf lines and documents will be gone. This can't be undone.`)) return;
+    await api('DELETE', `/api/batches/${block.dataset.batch}`);
+    await loadArchive(); toast(`Order #${block.dataset.batch} deleted`);
+  } else if (btn.classList.contains('delorder')) {
+    const tr = btn.closest('tr[data-order]');
+    const who = tr.querySelector('b').textContent;
+    if (!confirm(`Permanently delete ${who} and their items from sealed order #${block.dataset.batch}?
+
+They'll also disappear from that order's documents. This can't be undone.`)) return;
+    await api('DELETE', `/api/orders/${tr.dataset.order}`);
+    await loadSealedOrders(block); toast(`${who} removed from order #${block.dataset.batch}`);
   } else if (btn.classList.contains('pingall')) {
     if (!confirm(`Ping every Discord customer on order #${block.dataset.batch} who hasn't been told yet that their order has arrived?`)) return;
     const r = await api('POST', `/api/batches/${block.dataset.batch}/arrived`);

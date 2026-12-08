@@ -173,7 +173,11 @@ app.put('/api/orders/:id', async (req, res) => {
   res.json({ ok: true });
 });
 app.delete('/api/orders/:id', async (req, res) => {
-  await q(`DELETE FROM orders WHERE id=$1`, [int(req.params.id)]);
+  const id = int(req.params.id);
+  await tx(async t => {
+    await t.q(`DELETE FROM outbox WHERE order_id=$1 AND status <> 'pending'`, [id]);
+    await t.q(`DELETE FROM orders WHERE id=$1`, [id]); // items go with it (ON DELETE CASCADE)
+  });
   res.json({ ok: true });
 });
 app.put('/api/items/:id', async (req, res) => {
@@ -295,6 +299,20 @@ app.get('/api/batches', async (req, res) => {
     SELECT b.*, (SELECT COUNT(*) FROM orders o WHERE o.batch_id=b.id) AS orders,
            (SELECT COUNT(*) FROM store_lines s WHERE s.batch_id=b.id) AS store_lines
     FROM batches b WHERE b.status='submitted' ORDER BY b.id DESC`));
+});
+// Permanently delete a sealed order from the archive: its customers, items, shelf lines and DM history.
+app.delete('/api/batches/:id', async (req, res) => {
+  const id = int(req.params.id);
+  const b = await one(`SELECT status FROM batches WHERE id=$1`, [id]);
+  if (!b) return res.status(404).json({ error: 'No such order' });
+  if (b.status !== 'submitted') return res.status(400).json({ error: 'Only sealed orders can be deleted from the archive.' });
+  await tx(async t => {
+    await t.q(`DELETE FROM outbox WHERE status <> 'pending' AND order_id IN (SELECT id FROM orders WHERE batch_id=$1)`, [id]);
+    await t.q(`DELETE FROM orders WHERE batch_id=$1`, [id]);
+    await t.q(`DELETE FROM store_lines WHERE batch_id=$1`, [id]);
+    await t.q(`DELETE FROM batches WHERE id=$1`, [id]);
+  });
+  res.json({ ok: true });
 });
 app.get('/api/batches/:id/orders', async (req, res) => {
   res.json(await withDmFailures(await ordersWhere('batch_id=$1', [int(req.params.id)])));

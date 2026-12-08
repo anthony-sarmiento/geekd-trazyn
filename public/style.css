@@ -247,3 +247,7 @@ button.seal { width: 100%; padding: .7rem; margin-top: .3rem; }
 .dmfail.via-channel { color: #ffcf4a; }
 .dmfail.via-channel .resend { border-color: rgba(255,207,74,.55); color: #ffdf85; }
 .dmfail.via-channel .resend:hover { background: rgba(255,207,74,.12); }
+
+/* ---- archive deletes ---- */
+button.danger { color: #ff8a95; }
+button.danger:hover { border-color: #ff4a5a; color: #ff4a5a; background: rgba(255,74,90,.1); }
