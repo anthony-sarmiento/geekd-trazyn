@@ -26,13 +26,15 @@
   <section id="view-current">
     <div class="stats">
       <div class="stat"><b id="stCustomers">0</b><span>Customers</span></div>
-      <div class="stat"><b id="stItems">0</b><span>Models / paints</span></div>
+      <div class="stat"><b id="stItems">0</b><span>Customer items</span></div>
+      <div class="stat"><b id="stShelf">0</b><span>Shelf items</span></div>
       <div class="stat"><b id="stTotal">$0.00</b><span>Order total (trade)</span></div>
       <div class="stat warn"><b id="stWarn">0</b><span>Need a catalog match</span></div>
       <div class="stat oos"><b id="stOos">0</b><span>Out of stock</span></div>
     </div>
 
     <div class="layout">
+      <div class="main-col">
       <div class="panel requests">
         <div class="panel-head"><h2>Customer Requests</h2><span class="spacer"></span><span class="hint" id="batchLabel"></span></div>
         <div class="row add-row">
@@ -50,6 +52,22 @@
         </div>
       </div>
 
+      <div class="panel shelf">
+        <div class="panel-head"><h2>Shelf Orders</h2><span class="hint">Store restock — goes on the same distributor order, under STORE on the owner doc. Not on the staff pickup list.</span><span class="spacer"></span><b class="shelf-total" id="shelfTotal"></b></div>
+        <div class="row add-row">
+          <div class="picker grow2" id="shelfPicker"></div>
+          <input id="shelfQty" type="number" min="1" value="1">
+          <button class="primary" id="addShelf">Add to shelf order</button>
+        </div>
+        <div class="table-wrap">
+          <table class="req shelf-table">
+            <thead><tr><th>Item</th><th>Code</th><th class="num">Qty</th><th class="num">Each</th><th class="num">Trade</th><th></th></tr></thead>
+            <tbody id="shelf"></tbody>
+          </table>
+        </div>
+      </div>
+      </div>
+
       <aside>
         <div class="panel">
           <div class="panel-head"><h2>Generate Documents</h2></div>
@@ -58,9 +76,9 @@
             <a class="btn primary" href="/docs/current/distributor" target="_blank">Distributor <small>short codes + qty</small></a>
             <a class="btn primary" href="/docs/current/staff" target="_blank">Staff Pickup List <small>names + paid</small></a>
           </div>
-          <p class="hint">Out-of-stock items are left off all three.</p>
+          <p class="hint">Out-of-stock items are left off all three. Shelf orders appear on the owner and distributor docs only.</p>
           <button class="danger seal" id="submitBatch">Seal &amp; submit this order</button>
-          <p class="hint">Do this after ordering from the distributor. Out-of-stock requests carry over to the next order.</p>
+          <p class="hint">Do this after ordering from the distributor. Every Discord customer on it is told shipment has begun; out-of-stock requests carry over to the next order.</p>
         </div>
 
         <div class="panel">
@@ -110,8 +128,8 @@
   <!-- ================= ARCHIVE ================= -->
   <section id="view-archive" class="hidden">
     <div class="panel">
-      <div class="panel-head"><h2>Sealed Orders</h2></div>
-      <table id="archiveTable"></table>
+      <div class="panel-head"><h2>Sealed Orders</h2><span class="spacer"></span><span class="hint">When a shipment lands, ping each customer (or everyone at once) that it has arrived.</span></div>
+      <div id="archive"></div>
     </div>
   </section>
 </main>

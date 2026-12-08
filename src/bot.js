@@ -301,7 +301,7 @@ function startBackgroundLoops(client) {
       for (const m of msgs) {
         try {
           const user = await client.users.fetch(m.discord_id);
-          await user.send({ embeds: [new EmbedBuilder().setColor(m.tone === 'back' ? GREEN : RED).setTitle('⟁ Canoptek Wraith').setDescription(m.message)] });
+          await user.send({ embeds: [new EmbedBuilder().setColor(m.tone === 'out' ? RED : GREEN).setTitle('⟁ Canoptek Wraith').setDescription(m.message)] });
           await q(`UPDATE outbox SET status='sent' WHERE id=$1`, [m.id]);
           console.log('[bot] DM sent to', user.tag);
         } catch (e) {

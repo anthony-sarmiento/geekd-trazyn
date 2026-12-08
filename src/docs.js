@@ -1,5 +1,5 @@
 // The three documents generated for each batch: owner (priced), distributor (codes), staff (pickup list).
-import { one, ordersWhere } from './db.js';
+import { one, ordersWhere, storeLinesForBatch } from './db.js';
 
 // Vercel runs in UTC, so dates are formatted in the store's own time zone.
 export const STORE_TZ = process.env.STORE_TIMEZONE || 'America/New_York';
@@ -14,11 +14,11 @@ const money = n => (n == null ? '?' : `$${Number(n).toFixed(2)}`);
 async function batchData(batchId) {
   const batch = await one(`SELECT * FROM batches WHERE id=$1`, [batchId]);
   if (!batch) return null;
-  const all = await ordersWhere('batch_id=$1', [batchId]);
+  const [all, store] = await Promise.all([ordersWhere('batch_id=$1', [batchId]), storeLinesForBatch(batchId)]);
   // Out-of-stock items can't be ordered, so they're left off every document (and listed on screen only).
   const oos = all.flatMap(o => o.items.filter(i => i.out_of_stock).map(i => ({ ...i, who: o.irl_name })));
   const orders = all.map(o => ({ ...o, items: o.items.filter(i => !i.out_of_stock) })).filter(o => o.items.length);
-  return { batch, orders, oos, label: fmtDate(batch.submitted_at || new Date()) };
+  return { batch, orders, store, oos, label: fmtDate(batch.submitted_at || new Date()) };
 }
 
 /** Combine lines for the same product (or same free-text request) and add up quantities. */
@@ -66,7 +66,8 @@ document.getElementById('copyPlain').onclick = async () => {
 export async function ownerDoc(batchId) {
   const d = await batchData(batchId);
   if (!d) return null;
-  const sections = [['CUSTOMER ORDERS', aggregate(d.orders.flatMap(o => o.items))]];
+  // Shelf orders for the store first (as on the hand-made doc), then player special requests.
+  const sections = [['STORE', aggregate(d.store)], ['CUSTOMER ORDERS', aggregate(d.orders.flatMap(o => o.items))]];
   let grand = 0, unknown = 0;
   let html = `<h1>Warhammer Orders</h1><p class="sub">Week of ${esc(d.label)}</p>`;
   let plain = `Warhammer Orders\nWeek of ${d.label}\n`;
@@ -81,7 +82,9 @@ export async function ownerDoc(batchId) {
       html += `<tr class="${l.matched ? '' : 'warn'}"><td>${esc(l.name)}</td><td>x${l.qty}</td><td>${money(l.price)}</td><td>${money(total)}</td></tr>`;
       plain += `${l.name} x${l.qty} ${money(l.price)} each = ${money(total)}\n`;
     }
-    html += `</table>`;
+    html += `<tr class="subtotal"><td colspan="3">${title === 'STORE' ? 'Store' : 'Customer orders'} subtotal</td><td>${money(sub)}</td></tr></table>`;
+    plain += `Subtotal: ${money(sub)}
+`;
     grand += sub;
   }
   html += `<p class="grand">ORDER TOTAL: ${money(grand)}</p>`;
@@ -94,8 +97,8 @@ export async function ownerDoc(batchId) {
 export async function distributorDoc(batchId) {
   const d = await batchData(batchId);
   if (!d) return null;
-  // One line per short code, quantities combined across customers.
-  const all = aggregate(d.orders.flatMap(o => o.items));
+  // One line per short code: shelf orders and customer requests go to the distributor together.
+  const all = aggregate([...d.store, ...d.orders.flatMap(o => o.items)]);
   const byCode = new Map();
   const missing = [];
   for (const l of all) {

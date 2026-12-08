@@ -93,6 +93,8 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
 
 // ---------- current order ----------
 const newPicker = picker($('#newPicker'), { placeholder: 'Product (typos are fine)…' });
+const shelfPicker = picker($('#shelfPicker'), { placeholder: 'Add a product for the shelves (typos are fine)…' });
+const SHELF_MIN_ROWS = 6;
 let state = null;
 const MIN_ROWS = 16; // keep the table full-height even when it's empty
 
@@ -119,7 +121,7 @@ function itemCells(i) {
 }
 
 function renderCurrent() {
-  const { batch, orders, bot, productCount, recent } = state;
+  const { batch, orders, store, bot, productCount, recent } = state;
   const online = bot.startsWith('online');
   $('#botStatus').textContent = `Bot ${bot}`;
   $('#botDot').classList.toggle('on', online);
@@ -132,8 +134,11 @@ function renderCurrent() {
   const live = items.filter(i => !i.out_of_stock);
   $('#stCustomers').textContent = orders.length;
   $('#stItems').textContent = live.reduce((s, i) => s + i.qty, 0);
-  $('#stTotal').textContent = money(live.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0));
-  $('#stWarn').textContent = items.filter(i => !i.product_id).length;
+  const shelfTotal = store.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0);
+  $('#stShelf').textContent = store.reduce((s, i) => s + i.qty, 0);
+  $('#stTotal').textContent = money(live.reduce((s, i) => s + (i.price ?? 0) * i.qty, 0) + shelfTotal);
+  $('#shelfTotal').textContent = store.length ? `Shelf subtotal ${money(shelfTotal)}` : '';
+  $('#stWarn').textContent = items.filter(i => !i.product_id).length + store.filter(i => !i.product_id).length;
   $('#stOos').textContent = items.filter(i => i.out_of_stock).length;
 
   let rows = '';
@@ -161,6 +166,23 @@ function renderCurrent() {
   rows += '<tr class="filler"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(Math.max(0, filler - (orders.length ? 0 : 1)));
   $('#orders').innerHTML = rows;
 
+  // Shelf orders (the store's own restock).
+  let shelf = store.map(sl => {
+    const name = sl.product_name || sl.request;
+    let itemHtml = esc(name);
+    if (!sl.product_id) {
+      const sugg = (sl.suggestions || []).map(x => `<button class="chip" data-match="${x.id}" title="${esc(x.code || '')} · ${money(x.price)}">${esc(x.name)}</button>`).join('');
+      itemHtml = `<span class="unmatched">⚠ “${esc(name)}”</span><div class="suggest">${sugg ? `<span>Did you mean:</span>${sugg}` : '<span>No close match on the sheet.</span>'}<button class="chip ghosty match">Search…</button></div>`;
+    }
+    return `<tr data-store="${sl.id}"><td class="item">${itemHtml}</td><td class="code">${esc(sl.code || '')}</td>
+      <td class="num"><input type="number" min="1" value="${sl.qty}" class="qty"></td>
+      <td class="num price">${money(sl.price)}</td><td class="num price">${sl.price != null ? money(sl.price * sl.qty) : '—'}</td>
+      <td class="actions"><button class="ghost del" title="Remove">✕</button></td></tr>`;
+  }).join('');
+  if (!store.length) shelf += '<tr class="empty-row"><td colspan="6"><div class="awaiting">No shelf orders yet — add paints and kits the store needs</div></td></tr>';
+  shelf += '<tr class="filler"><td></td><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(Math.max(0, SHELF_MIN_ROWS - Math.max(store.length, 1)));
+  $('#shelf').innerHTML = shelf;
+
   $('#feed').innerHTML = recent.length
     ? recent.map(r => `<li><b>${esc(r.irl_name)}</b> requested ${esc(r.item)} ×${r.qty}<time>${ago(r.created_at)}</time></li>`).join('')
     : '<li class="muted">No signals yet this order.</li>';
@@ -177,10 +199,12 @@ $('#addOrder').onclick = run(async () => {
   await loadCurrent(); toast('Request added');
 });
 $('#submitBatch').onclick = run(async () => {
-  if (!state.orders.length) return toast('Nothing to submit', true);
-  if (!confirm('Seal this order? Do this after you have sent it to the distributor. A fresh order opens for /order, and out-of-stock requests carry over to it.')) return;
+  if (!state.orders.length && !state.store.length) return toast('Nothing to submit', true);
+  const discordCustomers = state.orders.filter(o => fromDiscord(o) && o.items.some(i => !i.out_of_stock)).length;
+  if (!confirm(`Seal this order? Do this after you have sent it to the distributor.\n\n${discordCustomers} Discord customer(s) will be told:\n"The shipment protocols on your order(s) have begun. Canoptek Scarabs will be delivering the payload to GEEK'D. You will be updated when it arrives."\n\nOut-of-stock requests carry over to the next order.`)) return;
   const r = await api('POST', '/api/batch/submit');
-  await loadCurrent(); toast(`Order sealed.${r.carried ? ` ${r.carried} out-of-stock request(s) carried over.` : ''}`);
+  await loadCurrent();
+  toast(`Order sealed. ${r.notified} customer(s) notified${r.notified && !r.bot?.startsWith('online') ? ' (DMs queued until the bot is online)' : ''}.${r.carried ? ` ${r.carried} out-of-stock request(s) carried over.` : ''}`);
 });
 
 $('#orders').addEventListener('change', run(async e => {
@@ -239,6 +263,35 @@ $('#orders').addEventListener('click', run(async e => {
   }
 }));
 
+// ---------- shelf orders ----------
+$('#addShelf').onclick = run(async () => {
+  const item = shelfPicker.value();
+  if (!item) return toast('Pick a product', true);
+  await api('POST', '/api/store', { qty: $('#shelfQty').value, ...item });
+  shelfPicker.clear(); $('#shelfQty').value = 1; shelfPicker.focus();
+  await loadCurrent(); toast('Added to the shelf order');
+});
+$('#shelf').addEventListener('change', run(async e => {
+  const tr = e.target.closest('tr[data-store]');
+  if (tr && e.target.classList.contains('qty')) { await api('PUT', `/api/store/${tr.dataset.store}`, { qty: e.target.value }); await loadCurrent(); }
+}));
+$('#shelf').addEventListener('click', run(async e => {
+  const tr = e.target.closest('tr[data-store]');
+  const btn = e.target.closest('button');
+  if (!tr || !btn) return;
+  const id = tr.dataset.store;
+  if (btn.classList.contains('del')) { await api('DELETE', `/api/store/${id}`); await loadCurrent(); }
+  else if (btn.dataset.match) { await api('PUT', `/api/store/${id}`, { product_id: +btn.dataset.match }); await loadCurrent(); toast('Matched to the GW sheet'); }
+  else if (btn.classList.contains('match')) {
+    const holder = document.createElement('div');
+    holder.className = 'picker';
+    btn.closest('.suggest').replaceWith(holder);
+    picker(holder, { allowFree: false, placeholder: 'Find the real product…', onPick: run(async prod => {
+      await api('PUT', `/api/store/${id}`, { product_id: prod.id }); await loadCurrent(); toast('Matched');
+    }) }).focus();
+  }
+}));
+
 // ---------- catalog ----------
 let catTimer;
 async function loadCatalog() {
@@ -282,14 +335,64 @@ $('#importCsv').onclick = run(async () => {
   await loadCatalog(); toast('Catalog imported');
 });
 
-// ---------- archive ----------
+// ---------- archive + "arrived" pings ----------
+const ITEM = i => `${esc(i.product_name || i.request)} ×${i.qty}`;
 async function loadArchive() {
   const batches = await api('GET', '/api/batches');
-  $('#archiveTable').innerHTML = batches.length ? `<tr><th>#</th><th>Sealed</th><th class="num">Customers</th><th>Documents</th></tr>` +
-    batches.map(b => `<tr><td>${b.id}</td><td>${new Date(b.submitted_at).toLocaleString()}</td><td class="num">${b.orders}</td>
-      <td><a class="btn" target="_blank" href="/docs/${b.id}/owner">Owner</a> <a class="btn" target="_blank" href="/docs/${b.id}/distributor">Distributor</a> <a class="btn" target="_blank" href="/docs/${b.id}/staff">Staff</a></td></tr>`).join('')
-    : `<tr><td class="empty">No sealed orders yet.</td></tr>`;
+  $('#archive').innerHTML = batches.length ? batches.map(b => `
+    <div class="sealed" data-batch="${b.id}">
+      <div class="sealed-head">
+        <button class="ghost toggle" title="Show customers">▸</button>
+        <b>Order #${b.id}</b><span class="muted">sealed ${new Date(b.submitted_at).toLocaleString()}</span>
+        <span class="muted">${b.orders} customer(s) · ${b.store_lines} shelf line(s)</span>
+        <span class="spacer" style="flex:1"></span>
+        <a class="btn" target="_blank" href="/docs/${b.id}/owner">Owner</a>
+        <a class="btn" target="_blank" href="/docs/${b.id}/distributor">Distributor</a>
+        <a class="btn" target="_blank" href="/docs/${b.id}/staff">Staff</a>
+        <button class="primary pingall">Arrived — ping everyone</button>
+      </div>
+      <div class="sealed-body hidden"></div>
+    </div>`).join('')
+    : '<div class="empty">No sealed orders yet.</div>';
 }
+async function loadSealedOrders(block) {
+  const orders = await api('GET', `/api/batches/${block.dataset.batch}/orders`);
+  const body = block.querySelector('.sealed-body');
+  body.innerHTML = orders.length ? `<table class="req"><thead><tr><th>Customer</th><th>Discord / Phone</th><th>Items</th><th>Paid</th><th>Shipped DM</th><th></th></tr></thead><tbody>
+    ${orders.map(o => `<tr data-order="${o.id}">
+      <td><b>${esc(o.irl_name)}</b></td><td class="handle">${esc(o.discord_handle || '')}</td>
+      <td>${o.items.map(ITEM).join('<br>')}</td>
+      <td>${o.prepaid ? '<span class="tag paid">Paid</span>' : '<span class="muted">No</span>'}</td>
+      <td>${o.shipped_notified_at ? '<span class="ok">✓ sent</span>' : '<span class="muted">—</span>'}</td>
+      <td class="actions">${!fromDiscord(o) ? '<span class="muted">No Discord</span>'
+        : o.arrived_notified_at ? `<span class="ok">✓ pinged ${new Date(o.arrived_notified_at).toLocaleDateString()}</span> <button class="ping">Ping again</button>`
+        : '<button class="primary ping">Ping: arrived</button>'}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="empty">No customers on this order.</div>';
+  body.classList.remove('hidden');
+  block.querySelector('.toggle').textContent = '▾';
+}
+$('#archive').addEventListener('click', run(async e => {
+  const block = e.target.closest('.sealed');
+  const btn = e.target.closest('button');
+  if (!block || !btn) return;
+  if (btn.classList.contains('toggle')) {
+    const body = block.querySelector('.sealed-body');
+    if (!body.classList.contains('hidden')) { body.classList.add('hidden'); btn.textContent = '▸'; }
+    else await loadSealedOrders(block);
+  } else if (btn.classList.contains('ping')) {
+    const tr = btn.closest('tr[data-order]');
+    const who = tr.querySelector('b').textContent;
+    if (!confirm(`Ping ${who} that their order has arrived?\n\n"Your order of … has arrived to GEEKD. We tolerate your cooperation."`)) return;
+    const r = await api('POST', `/api/orders/${tr.dataset.order}/arrived`);
+    await loadSealedOrders(block);
+    toast(r.bot.startsWith('online') ? `${who} pinged` : `Ping queued — bot ${r.bot}`);
+  } else if (btn.classList.contains('pingall')) {
+    if (!confirm(`Ping every Discord customer on order #${block.dataset.batch} who hasn't been told yet that their order has arrived?`)) return;
+    const r = await api('POST', `/api/batches/${block.dataset.batch}/arrived`);
+    await loadSealedOrders(block);
+    toast(`${r.sent} customer(s) pinged${r.sent && !r.bot.startsWith('online') ? ' (queued until the bot is online)' : ''}`);
+  }
+}));
 
 run(loadCurrent)();
 // Keep the view fresh as Discord orders arrive.

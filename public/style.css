@@ -223,3 +223,19 @@ button.seal { width: 100%; padding: .7rem; margin-top: .3rem; }
 .feed li.muted { color: var(--dim); border-left-color: var(--edge); }
 .feed li.muted::before { background: var(--edge); box-shadow: none; }
 .muted { color: var(--dim); }
+
+/* ================= v3: shelf orders + sealed-order pings ================= */
+.main-col { display: flex; flex-direction: column; gap: 1.3rem; min-width: 0; }
+.panel.requests { min-height: 62vh; }
+.panel.shelf { margin-bottom: 0; border-color: #2a3a2a; }
+.panel.shelf h2 { color: #9be38a; text-shadow: 0 0 10px rgba(155,227,138,.3); }
+.panel.shelf .hint { margin: 0; }
+.shelf-total { font-family: 'Orbitron', sans-serif; font-size: .8rem; color: #9be38a; white-space: nowrap; }
+.ok { color: var(--gauss); }
+
+.sealed { border: 1px solid var(--edge); background: #0a1215; margin-bottom: .7rem; border-radius: var(--radius); }
+.sealed-head { display: flex; align-items: center; gap: .8rem; padding: .6rem .8rem; flex-wrap: wrap; }
+.sealed-head .toggle { font-size: 1rem; color: var(--gauss); }
+.sealed-head .btn { font-size: .62rem; padding: .35rem .6rem; }
+.sealed-body { padding: 0 .8rem .8rem; }
+.sealed-body table.req td { height: auto; padding: .5rem .6rem; vertical-align: top; }
