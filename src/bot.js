@@ -332,7 +332,12 @@ export async function startBot() {
     console.log(`[bot] registered ${commands.length} slash commands ${guildId ? 'to your server' : 'globally (may take up to an hour to appear)'}`);
   }
 
+  // Load the catalog before going online so the very first autocomplete is instant.
+  const index = await catalogIndex();
+  console.log(`[bot] catalog loaded: ${index.length} products`);
+
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  client.on(Events.Error, e => console.error('[bot] client error:', e.message));
   client.once(Events.ClientReady, c => {
     console.log(`[bot] awakened as ${c.user.tag}`);
     startBackgroundLoops(c);
@@ -344,6 +349,8 @@ export async function startBot() {
       if (interaction.isModalSubmit()) return await onModal(interaction);
       if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.customId.startsWith('wr:')) return await onComponent(interaction);
     } catch (e) {
+      // 10062 = Discord already discarded this interaction (normal for autocomplete when someone types fast).
+      if (e?.code === 10062 && interaction.isAutocomplete()) return;
       console.error('[bot]', e);
       if (interaction.isAutocomplete()) return;
       const msg = { content: 'Something went wrong — please tell a staff member.', embeds: [], components: [], flags: EPHEMERAL };
@@ -353,6 +360,9 @@ export async function startBot() {
   await client.login(token);
   return client;
 }
+
+// Keep the bot alive through unexpected errors; log them instead of crashing.
+process.on('unhandledRejection', e => console.error('[bot] unhandled:', e?.message || e));
 
 // Run directly: `npm run bot`
 if (process.argv[1]?.endsWith('bot.js')) {

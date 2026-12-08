@@ -79,6 +79,9 @@ export async function catalogIndex(maxAgeMs = 60_000) {
   catalogLoading ??= q(`SELECT id, name, raw_name, code, price, retail, category, system FROM products WHERE active`)
     .then(rows => { catalogCache = buildIndex(rows); catalogLoadedAt = Date.now(); return catalogCache; })
     .finally(() => { catalogLoading = null; });
+  // Stale-while-revalidate: once loaded, never make a caller wait on the database for a refresh
+  // (Discord autocomplete must answer within 3 seconds).
+  if (catalogCache) { catalogLoading.catch(() => {}); return catalogCache; }
   return catalogLoading;
 }
 export function invalidateCatalog() { catalogLoadedAt = 0; }
