@@ -244,3 +244,6 @@ button.seal { width: 100%; padding: .7rem; margin-top: .3rem; }
 .dmfail { margin-top: .35rem; display: flex; align-items: center; gap: .45rem; font-size: .78rem; color: #ff4a5a; font-weight: 600; white-space: nowrap; cursor: help; }
 .dmfail .resend { padding: .15rem .55rem; font-size: .74rem; border-color: rgba(255,74,90,.6); color: #ff8a95; }
 .dmfail .resend:hover { background: rgba(255,74,90,.15); }
+.dmfail.via-channel { color: #ffcf4a; }
+.dmfail.via-channel .resend { border-color: rgba(255,207,74,.55); color: #ffdf85; }
+.dmfail.via-channel .resend:hover { background: rgba(255,207,74,.12); }

@@ -19,6 +19,7 @@ export async function discord(method, path, body, attempt = 0) {
     const text = await res.text();
     const err = new Error(`Discord ${res.status}: ${text.slice(0, 200)}`);
     err.status = res.status;
+    try { err.code = JSON.parse(text).code; } catch {}
     throw err;
   }
   return res.status === 204 ? null : res.json();
@@ -31,6 +32,25 @@ export const editOriginal = (token, body) =>
 export async function sendDM(userId, embed) {
   const channel = await discord('POST', '/users/@me/channels', { recipient_id: userId });
   return discord('POST', `/channels/${channel.id}/messages`, { embeds: [embed] });
+}
+
+// Discord's "this person won't accept DMs from the bot" errors (DMs closed, or no shared server that allows them).
+const DMS_CLOSED = new Set([50007, 50278]);
+
+/**
+ * When a DM is refused, @mention the customer in the channel they last ordered from instead, so the
+ * update still reaches them. Returns the channel id it was posted in, or null if there's nowhere to post.
+ */
+async function postInChannel(userId, embed) {
+  const c = await q(`SELECT channel_id FROM customers WHERE discord_id=$1`, [userId]);
+  const channelId = c[0]?.channel_id || (process.env.ORDER_CHANNEL_IDS || '').split(',').map(s => s.trim()).find(Boolean);
+  if (!channelId) return null;
+  await discord('POST', `/channels/${channelId}/messages`, {
+    content: `<@${userId}> I couldn't DM you, so here's your order update. To get these privately, turn on **Allow direct messages from server members** in this server's Privacy Settings.`,
+    embeds: [embed],
+    allowed_mentions: { users: [userId] },
+  });
+  return channelId;
 }
 
 /**
@@ -47,14 +67,18 @@ export async function deliverOutbox(limit = 25) {
     RETURNING *`, [limit]);
   let sent = 0, failed = 0;
   for (const m of rows.sort((a, b) => a.id - b.id)) {
+    const embed = { color: m.tone === 'out' ? RED : GREEN, title: '⟁ Canoptek Wraith', description: m.message };
     try {
-      await sendDM(m.discord_id, { color: m.tone === 'out' ? RED : GREEN, title: '⟁ Canoptek Wraith', description: m.message });
-      await q(`UPDATE outbox SET status='sent' WHERE id=$1`, [m.id]);
+      await sendDM(m.discord_id, embed);
+      await q(`UPDATE outbox SET status='sent', error=NULL, channel_id=NULL WHERE id=$1`, [m.id]);
       sent++;
     } catch (e) {
-      // 50007 = the user has DMs closed; nothing we can do.
-      await q(`UPDATE outbox SET status='failed', error=$2 WHERE id=$1`, [m.id, e.message.slice(0, 500)]);
-      failed++;
+      let channelId = null;
+      if (DMS_CLOSED.has(e.code)) channelId = await postInChannel(m.discord_id, embed).catch(() => null);
+      // 'channel' = delivered as an @mention in the server instead of a DM.
+      await q(`UPDATE outbox SET status=$3, error=$2, channel_id=$4 WHERE id=$1`,
+        [m.id, e.message.slice(0, 500), channelId ? 'channel' : 'failed', channelId]);
+      channelId ? sent++ : failed++;
     }
   }
   return { sent, failed };

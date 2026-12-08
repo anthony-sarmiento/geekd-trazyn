@@ -112,9 +112,10 @@ export async function addCustomerItem({ irlName, handle, discordId, productId, r
   });
 }
 
-export const rememberCustomer = (discordId, irlName, handle) => q(`
-  INSERT INTO customers (discord_id, irl_name, discord_handle) VALUES ($1,$2,$3)
-  ON CONFLICT (discord_id) DO UPDATE SET irl_name=excluded.irl_name, discord_handle=excluded.discord_handle`,
-[discordId, irlName, handle]);
+export const rememberCustomer = (discordId, irlName, handle, channelId = null) => q(`
+  INSERT INTO customers (discord_id, irl_name, discord_handle, channel_id) VALUES ($1,$2,$3,$4)
+  ON CONFLICT (discord_id) DO UPDATE SET irl_name=excluded.irl_name, discord_handle=excluded.discord_handle,
+    channel_id = COALESCE(excluded.channel_id, customers.channel_id)`,
+[discordId, irlName, handle, channelId]);
 
 export const getCustomer = discordId => one(`SELECT * FROM customers WHERE discord_id=$1`, [discordId]);

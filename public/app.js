@@ -112,8 +112,8 @@ function itemCells(i, oosDmFailed = false) {
   } else {
     itemHtml = esc(name);
   }
-  const dmNote = !i.oos_notified_at ? '' : oosDmFailed ? ' · DM failed' : ' · DM sent';
-  if (i.out_of_stock) itemHtml += ` <span class="tag oos" title="${!i.oos_notified_at ? '' : oosDmFailed ? 'Discord refused the message — see Resend under the customer' : 'Customer was messaged on Discord'}">Out of stock${dmNote}</span>`;
+  const dmNote = !i.oos_notified_at ? '' : oosDmFailed === 'channel' ? ' · posted in channel' : oosDmFailed ? ' · DM failed' : ' · DM sent';
+  if (i.out_of_stock) itemHtml += ` <span class="tag oos" title="${!i.oos_notified_at ? '' : oosDmFailed === 'channel' ? 'DMs closed — they were @mentioned in the order channel' : oosDmFailed ? 'Discord refused the message — see Resend under the customer' : 'Customer was messaged on Discord'}">Out of stock${dmNote}</span>`;
   return `
     <td class="item">${itemHtml}</td>
     <td class="code">${esc(i.code || '')}</td>
@@ -128,13 +128,20 @@ function dmWhy(err = '') {
   if (err.includes('50007')) return 'They have DMs from server members turned off, or have blocked the bot. Ask them to open their DMs, then press Resend.';
   return err || 'Discord refused the message.';
 }
-const dmFailures = o => (o.dm_failed || []).map(f => `
-  <div class="dmfail" title="${esc(dmWhy(f.error))}">⚠ ${DM_KIND[f.tone] || ''} DM failed
+const dmFailures = o => (o.dm_failed || []).map(f => f.status === 'channel'
+  ? `<div class="dmfail via-channel" title="DMs are closed, so Canoptek Wraith @mentioned them in the channel they ordered from instead. ${esc(dmWhy(f.error))}">↪ ${DM_KIND[f.tone] || ''} update posted in channel
+    <button class="resend" data-outbox="${f.id}" title="Try the DM again">Resend DM</button></div>`
+  : `<div class="dmfail" title="${esc(dmWhy(f.error))}">⚠ ${DM_KIND[f.tone] || ''} DM failed
     <button class="resend" data-outbox="${f.id}" title="${esc(dmWhy(f.error))}">Resend</button></div>`).join('');
+// Toast text after an action that DMs someone.
+const dmToast = (r, done, who) => r.dmFailed ? [`${done} — but Discord refused the DM to ${who}, and there was no channel to @mention them in. Hover the red marker for why.`, true]
+  : r.dmChannel ? [`${done} — ${who} has DMs closed, so Wraith @mentioned them in the order channel instead.`, false]
+  : [r.notified === false ? done : `${done} — DM sent`, false];
 async function resendDm(btn, who) {
   btn.disabled = true;
   const r = await api('POST', `/api/outbox/${btn.dataset.outbox}/resend`);
   if (r.ok) toast(`DM delivered to ${who}`);
+  else if (r.channel) toast(`${who} still has DMs closed — posted in the order channel again`);
   else toast(`Still can't reach ${who}: ${dmWhy(r.error)}`, true);
 }
 
@@ -167,7 +174,7 @@ function renderCurrent() {
         ${first ? `<td rowspan="${o.items.length}" class="cust"><b>${esc(o.irl_name)}</b>${fromDiscord(o) ? '<span class="tag requested">Discord</span>' : ''}
           <button class="ghost edit" title="Edit name / handle">✎</button>${dmFailures(o)}</td>
           <td rowspan="${o.items.length}" class="handle">${esc(o.discord_handle || '')}</td>` : ''}
-        ${itemCells(i, (o.dm_failed || []).some(f => f.tone === 'out'))}
+        ${itemCells(i, (o.dm_failed || []).find(f => f.tone === 'out')?.status ?? false)}
         ${first ? `<td rowspan="${o.items.length}"><label class="check"><input type="checkbox" class="prepaid" ${o.prepaid ? 'checked' : ''}></label></td>` : ''}
         <td class="actions">
           ${i.out_of_stock
@@ -266,7 +273,7 @@ $('#orders').addEventListener('click', run(async e => {
     if (!confirm(msg)) return;
     const r = await api('POST', `/api/items/${item.id}/out-of-stock`, { out_of_stock: true });
     await loadCurrent();
-    toast(r.dmFailed ? `Marked out of stock — but Discord refused the DM to ${order.irl_name}. Hover the red marker for why.` : r.notified ? 'Marked out of stock — DM sent' : 'Marked out of stock', r.dmFailed);
+    toast(...dmToast(r, 'Marked out of stock', order.irl_name));
   } else if (btn.classList.contains('restock')) {
     const msg = fromDiscord(order)
       ? `Mark "${item.product_name || item.request}" back in stock?\n\nCanoptek Wraith will DM ${order.irl_name}:\n"News from the warp: your order is back in stock, and shipment protocols will begin soon. Thank you for your patience."`
@@ -274,7 +281,7 @@ $('#orders').addEventListener('click', run(async e => {
     if (!confirm(msg)) return;
     const r = await api('POST', `/api/items/${item.id}/out-of-stock`, { out_of_stock: false });
     await loadCurrent();
-    toast(r.dmFailed ? `Back in the order — but Discord refused the DM to ${order.irl_name}. Hover the red marker for why.` : r.notified ? 'Back in the order — DM sent' : 'Back in the order', r.dmFailed);
+    toast(...dmToast(r, 'Back in the order', order.irl_name));
   } else if (btn.classList.contains('edit')) {
     const name = prompt('Real name', order.irl_name); if (name === null) return;
     const handle = prompt('Discord handle / phone', order.discord_handle || ''); if (handle === null) return;
@@ -407,7 +414,7 @@ $('#archive').addEventListener('click', run(async e => {
     if (!confirm(`Ping ${who} that their order has arrived?\n\n"Your order of … has arrived to GEEKD. We tolerate your cooperation."`)) return;
     const r = await api('POST', `/api/orders/${tr.dataset.order}/arrived`);
     await loadSealedOrders(block);
-    toast(r.dmFailed ? `Discord refused the DM to ${who}. Hover the red marker for why.` : `${who} pinged`, r.dmFailed);
+    toast(...dmToast(r, `${who} pinged`, who));
   } else if (btn.classList.contains('pingall')) {
     if (!confirm(`Ping every Discord customer on order #${block.dataset.batch} who hasn't been told yet that their order has arrived?`)) return;
     const r = await api('POST', `/api/batches/${block.dataset.batch}/arrived`);

@@ -45,11 +45,12 @@ async function botStatus() {
   return failed.n ? `online · ${failed.n} DM(s) failed today` : 'online';
 }
 
-// Deliver queued DMs right away, then report whether this order's newest DM was refused by Discord.
+// Deliver queued DMs right away, then report how this order's newest DM went:
+// { dmFailed } if Discord refused it outright, { dmChannel } if it was posted as a channel @mention instead.
 async function sendNow(orderId) {
   await deliverOutbox();
   const last = await one(`SELECT status FROM outbox WHERE order_id=$1 ORDER BY id DESC LIMIT 1`, [orderId]);
-  return last?.status === 'failed';
+  return { dmFailed: last?.status === 'failed', dmChannel: last?.status === 'channel' };
 }
 
 // Attach each order's newest DM if Discord refused it. Older failures are superseded by whatever was
@@ -59,7 +60,7 @@ async function withDmFailures(orders) {
   const failed = await q(`SELECT * FROM (
       SELECT DISTINCT ON (order_id) id, order_id, tone, error, status, created_at FROM outbox
       WHERE order_id = ANY($1) ORDER BY order_id, id DESC) latest
-    WHERE status='failed'`, [orders.map(o => o.id)]);
+    WHERE status IN ('failed','channel')`, [orders.map(o => o.id)]);
   for (const o of orders) o.dm_failed = failed.filter(f => f.order_id === o.id);
   return orders;
 }
@@ -221,8 +222,8 @@ app.post('/api/items/:id/out-of-stock', async (req, res) => {
       [it.discord_id, `**${item} ×${it.qty}**\n\n${message}`, tone, it.order_id]);
   });
   // Send now (not in the background) so the page can say straight away whether Discord accepted it.
-  const dmFailed = message ? await sendNow(it.order_id) : false;
-  res.json({ ok: true, notified: !!message, dmFailed, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
+  const dm = message ? await sendNow(it.order_id) : {};
+  res.json({ ok: true, notified: !!message, ...dm, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
 });
 
 // ---- shelf orders (the store's own restock, not from players) ----
@@ -301,11 +302,11 @@ app.get('/api/batches/:id/orders', async (req, res) => {
 
 // Try a refused DM again (e.g. after the customer joined the server or opened their DMs).
 app.post('/api/outbox/:id/resend', async (req, res) => {
-  const m = await one(`UPDATE outbox SET status='pending', error=NULL WHERE id=$1 AND status='failed' RETURNING order_id`, [int(req.params.id)]);
+  const m = await one(`UPDATE outbox SET status='pending', error=NULL WHERE id=$1 AND status IN ('failed','channel') RETURNING order_id`, [int(req.params.id)]);
   if (!m) return res.status(404).json({ error: 'That DM is not waiting to be resent.' });
   await deliverOutbox();
   const after = await one(`SELECT status, error FROM outbox WHERE id=$1`, [int(req.params.id)]);
-  res.json({ ok: after.status === 'sent', status: after.status, error: after.error, bot: await botStatus() });
+  res.json({ ok: after.status === 'sent', channel: after.status === 'channel', status: after.status, error: after.error, bot: await botStatus() });
 });
 
 // ---- "your order has arrived" pings ----
@@ -327,7 +328,7 @@ app.post('/api/orders/:id/arrived', async (req, res) => {
   const id = int(req.params.id);
   const r = await pingArrived(id);
   if (r.error) return res.status(400).json(r);
-  res.json({ ...r, dmFailed: await sendNow(id), bot: await botStatus() });
+  res.json({ ...r, ...(await sendNow(id)), bot: await botStatus() });
 });
 app.post('/api/batches/:id/arrived', async (req, res) => {
   // Ping everyone on a sealed order who hasn't been told yet.

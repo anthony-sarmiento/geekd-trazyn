@@ -252,7 +252,7 @@ async function onCommand(i) {
   if (i.data.name === 'setname') {
     const name = String(opt(i, 'name')).trim();
     later(async () => {
-      await rememberCustomer(user.id, name, user.username);
+      await rememberCustomer(user.id, name, user.username, i.channel_id);
       const batch = await openBatch();
       await q(`UPDATE orders SET irl_name=$1 WHERE batch_id=$2 AND discord_id=$3`, [name, batch.id, user.id]);
       await editOriginal(i.token, done(`Pickup name set to **${name}**.`));
@@ -268,7 +268,7 @@ async function onModal(i) {
   const user = userOf(i);
   const name = i.data.components?.[0]?.components?.[0]?.value?.trim();
   later(async () => {
-    await rememberCustomer(user.id, name, user.username);
+    await rememberCustomer(user.id, name, user.username, i.channel_id);
     const pending = await loadPending(id);
     if (!pending) return editOriginal(i.token, done(`Pickup name set to **${name}**. Run \`/order\` again to add your item.`));
     await startConfirm(i, { irlName: name, value: pending.data.value, qty: pending.data.qty, pendingId: id });
@@ -314,7 +314,7 @@ async function onComponent(i) {
       if (!p.staff && (await requestsToday(user.id)) >= DAILY_LIMIT) {
         return editOriginal(i.token, done(`You've reached the limit of ${DAILY_LIMIT} requests today. It resets at midnight.`));
       }
-      await rememberCustomer(user.id, p.irlName, p.handle);
+      await rememberCustomer(user.id, p.irlName, p.handle, i.channel_id);
       await addCustomerItem({
         irlName: p.irlName, handle: p.handle, discordId: user.id,
         productId: p.product?.id ?? null, request: p.product?.name ?? p.typed, qty: p.qty,
