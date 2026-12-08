@@ -11,7 +11,7 @@ Everything runs on Vercel. Discord sends each slash command and button press to 
 
 ## Discord commands
 - `/order item quantity`: the item box searches the catalog as you type. Anything not in the catalog can still be requested and is flagged ⚠ for staff.
-- `/myorder`, `/cancel item`, `/setname name`
+- `/myorder`, `/cancel item`, `/setname name`, `/help` (lists every command)
 - The first time someone orders, the bot asks for their real name and remembers it. Their Discord handle is filled in automatically.
 
 ## Website

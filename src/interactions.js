@@ -39,7 +39,21 @@ export const COMMANDS = [
     name: 'setname', description: 'Change the real name staff will use for your pickup',
     options: [{ type: 3, name: 'name', description: 'Your real name', required: true, max_length: 60 }],
   },
+  { name: 'help', description: 'Show everything Canoptek Wraith can do' },
 ];
+
+const helpEmbed = () => ({
+  color: GREEN, title: '⟁ Canoptek Wraith — command protocols',
+  description: 'Special orders for GEEK’D Orlando. Only you can see these replies.',
+  fields: [
+    { name: '/order `item` `quantity`', value: 'Request a model or paint for the next store order. Start typing and pick from the list, then press **Confirm**. The first time, you’ll be asked for your real name for pickup.' },
+    { name: '/myorder', value: 'See everything you have requested for the next order.' },
+    { name: '/cancel `item`', value: 'Remove something from your request.' },
+    { name: '/setname `name`', value: 'Change the real name staff will use for your pickup.' },
+    { name: '/help', value: 'Show this list.' },
+  ],
+  footer: { text: `Limit: ${DAILY_LIMIT} requests per day, one every ${COOLDOWN_S} seconds. You'll get a DM when your order ships and when it arrives.` },
+});
 
 // ---------- signature check (Discord rejects endpoints that skip this) ----------
 let publicKey;
@@ -177,6 +191,7 @@ async function startConfirm(i, { irlName, value, qty, pendingId }) {
 }
 
 async function onCommand(i) {
+  if (i.data.name === 'help') return { type: R.MESSAGE, data: { flags: EPHEMERAL, embeds: [helpEmbed()] } };
   if (!allowedChannel(i)) return reply('Please use the store order channel for that.');
   const user = userOf(i);
 
