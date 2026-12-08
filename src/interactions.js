@@ -27,7 +27,7 @@ export const COMMANDS = [
     options: [
       { type: 3, name: 'item', description: 'Start typing a product name', required: true, autocomplete: true, max_length: 100 },
       { type: 4, name: 'quantity', description: 'How many (default 1)', min_value: 1, max_value: 10 },
-      { type: 3, name: 'name', description: 'Your real name for pickup (only needed the first time)', max_length: 60 },
+      { type: 3, name: 'name', description: 'Please enter your first and last name (only needed the first time)', max_length: 60 },
     ],
   },
   { name: 'myorder', description: 'See what you have requested for the next store order' },
@@ -36,8 +36,8 @@ export const COMMANDS = [
     options: [{ type: 3, name: 'item', description: 'Which item to remove', required: true, autocomplete: true }],
   },
   {
-    name: 'setname', description: 'Change the real name staff will use for your pickup',
-    options: [{ type: 3, name: 'name', description: 'Your real name', required: true, max_length: 60 }],
+    name: 'setname', description: 'Change the first and last name staff will use for your pickup',
+    options: [{ type: 3, name: 'name', description: 'Please enter your first and last name', required: true, max_length: 60 }],
   },
   { name: 'help', description: 'Show everything Canoptek Wraith can do' },
 ];
@@ -46,10 +46,10 @@ const helpEmbed = () => ({
   color: GREEN, title: '⟁ Canoptek Wraith — command protocols',
   description: 'Special orders for GEEK’D Orlando. Only you can see these replies.',
   fields: [
-    { name: '/order `item` `quantity`', value: 'Request a model or paint for the next store order. Start typing and pick from the list, then press **Confirm**. The first time, you’ll be asked for your real name for pickup.' },
+    { name: '/order `item` `quantity`', value: 'Request a model or paint for the next store order. Start typing and pick from the list, then press **Confirm**. The first time, you’ll be asked for your first and last name for pickup.' },
     { name: '/myorder', value: 'See everything you have requested for the next order.' },
     { name: '/cancel `item`', value: 'Remove something from your request.' },
-    { name: '/setname `name`', value: 'Change the real name staff will use for your pickup.' },
+    { name: '/setname `name`', value: 'Change the first and last name staff will use for your pickup.' },
     { name: '/help', value: 'Show this list.' },
   ],
   footer: { text: `Limit: ${DAILY_LIMIT} requests per day, one every ${COOLDOWN_S} seconds. You'll get a DM when your order ships and when it arrives.` },
@@ -222,7 +222,7 @@ async function onCommand(i) {
     await savePending(id, user.id, { stage: 'name', value, qty });
     return { type: R.MODAL, data: {
       custom_id: `wr:n:${id}`, title: 'Identify yourself',
-      components: [{ type: 1, components: [{ type: 4, custom_id: 'irl_name', label: 'Your real name (for pickup at the store)', style: 1, required: true, max_length: 60 }] }],
+      components: [{ type: 1, components: [{ type: 4, custom_id: 'irl_name', label: 'Please enter your first and last name', style: 1, required: true, max_length: 60 }] }],
     } };
   }
 
