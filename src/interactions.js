@@ -3,12 +3,13 @@
 import crypto from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import {
-  q, one, openBatch, searchProducts, addCustomerItem, rememberCustomer, itemsForOrder,
+  q, one, openBatch, searchProducts, addCustomerItem, QtyLimitError, rememberCustomer, itemsForOrder,
 } from './db.js';
 import { customerName, mdSafe } from './names.js';
 import { editOriginal, deliverOutbox, GREEN, AMBER } from './discord.js';
 
 const STORE_TZ = process.env.STORE_TIMEZONE || 'America/New_York';
+const MAX_PER_ITEM = 10;        // most of any one item a player can have on an order
 const DAILY_LIMIT = 5;          // confirmed requests per person per day (resets at midnight, store time)
 const COOLDOWN_S = 10;          // minimum gap between /order commands
 const CONFIDENT = 0.6;          // fuzzy score above which we suggest the match directly
@@ -26,7 +27,7 @@ export const COMMANDS = [
     name: 'order', description: 'Request a model or paint for the next store order',
     options: [
       { type: 3, name: 'item', description: 'Start typing a product name', required: true, autocomplete: true, max_length: 100 },
-      { type: 4, name: 'quantity', description: 'How many (default 1)', min_value: 1, max_value: 10 },
+      { type: 4, name: 'quantity', description: 'How many (default 1, up to 10 of any one item)', min_value: 1, max_value: 10 },
       { type: 3, name: 'name', description: 'Please enter your first and last name (only needed the first time)', max_length: 60 },
     ],
   },
@@ -52,7 +53,7 @@ const helpEmbed = () => ({
     { name: '/setname `name`', value: 'Change the first and last name staff will use for your pickup.' },
     { name: '/help', value: 'Show this list.' },
   ],
-  footer: { text: `Limit: ${DAILY_LIMIT} requests per day, one every ${COOLDOWN_S} seconds. You'll get a DM when your order ships and when it arrives.` },
+  footer: { text: `Limits: ${DAILY_LIMIT} requests per day, one every ${COOLDOWN_S} seconds, ${MAX_PER_ITEM} of any one item. You'll get a DM when your order ships and when it arrives.` },
 });
 
 // ---------- signature check (Discord rejects endpoints that skip this) ----------
@@ -182,12 +183,31 @@ async function onAutocomplete(i) {
   return { type: R.AUTOCOMPLETE, data: { choices: [] } };
 }
 
+// How many of this item the player already has on the open order.
+async function alreadyHave(discordId, p) {
+  const order = await currentOrderFor(discordId);
+  const same = order?.items.find(it => (p.product ? it.product_id === p.product.id : !it.product_id && it.request.toLowerCase() === p.typed.toLowerCase()));
+  return same?.qty ?? 0;
+}
+function qtyLimitMessage(p, have) {
+  if (have + p.qty <= MAX_PER_ITEM) return null;
+  const what = p.product ? prodName(p.product) : `“${mdSafe(p.typed)}”`;
+  const left = MAX_PER_ITEM - have;
+  return left <= 0
+    ? `You already have **${have}× ${what}** on your request — the limit is ${MAX_PER_ITEM} of any one item.`
+    : `You already have **${have}× ${what}** on your request. The limit is ${MAX_PER_ITEM} of any one item, so you can add up to **${left}** more.`;
+}
+
 async function startConfirm(i, { irlName, value, qty, pendingId }) {
   const user = userOf(i);
   const found = await interpret(value);
   if (!found.typed) return editOriginal(i.token, done('I need to know what you want to order.'));
   const id = pendingId || crypto.randomBytes(6).toString('hex');
   const p = { ...found, irlName, qty, handle: user.username, staff: isStaff(i) };
+  if (!p.staff) {
+    const msg = qtyLimitMessage(p, await alreadyHave(user.id, p));
+    if (msg) return editOriginal(i.token, done(msg));
+  }
   await savePending(id, user.id, p);
   return editOriginal(i.token, confirmView(id, p));
 }
@@ -317,10 +337,16 @@ async function onComponent(i) {
         return editOriginal(i.token, done(`You've reached the limit of ${DAILY_LIMIT} requests today. It resets at midnight.`));
       }
       await rememberCustomer(user.id, p.irlName, p.handle, i.channel_id);
-      await addCustomerItem({
-        irlName: p.irlName, handle: p.handle, discordId: user.id,
-        productId: p.product?.id ?? null, request: p.product?.name ?? p.typed, qty: p.qty,
-      });
+      try {
+        await addCustomerItem({
+          irlName: p.irlName, handle: p.handle, discordId: user.id,
+          productId: p.product?.id ?? null, request: p.product?.name ?? p.typed, qty: p.qty,
+          maxQty: p.staff ? null : MAX_PER_ITEM,
+        });
+      } catch (e) {
+        if (e instanceof QtyLimitError) return editOriginal(i.token, done(qtyLimitMessage(p, e.have)));
+        throw e;
+      }
       await q(`INSERT INTO order_log (discord_id) VALUES ($1)`, [user.id]);
       const [used, order] = await Promise.all([requestsToday(user.id), currentOrderFor(user.id)]);
       const embed = orderEmbed(order, '⟁ Request logged in the archive',

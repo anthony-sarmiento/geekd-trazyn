@@ -94,7 +94,12 @@ export async function searchProducts(text, limit = 25) {
 }
 
 /** Find or create this customer's order in the open batch, then add an item (merging duplicates). */
-export async function addCustomerItem({ irlName, handle, discordId, productId, request, qty }) {
+/** Thrown by addCustomerItem when a player would go over the per-item limit. `have` = how many they already requested. */
+export class QtyLimitError extends Error {
+  constructor(have, max) { super(`Limit of ${max} per item`); this.have = have; this.max = max; }
+}
+
+export async function addCustomerItem({ irlName, handle, discordId, productId, request, qty, maxQty = null }) {
   const batch = await openBatch();
   return tx(async t => {
     // One order per customer per batch; the unique index makes this race-free.
@@ -106,6 +111,11 @@ export async function addCustomerItem({ irlName, handle, discordId, productId, r
     const existing = productId
       ? await t.one(`SELECT id FROM order_items WHERE order_id=$1 AND product_id=$2`, [order.id, productId])
       : await t.one(`SELECT id FROM order_items WHERE order_id=$1 AND product_id IS NULL AND lower(request)=lower($2)`, [order.id, request]);
+    if (maxQty != null) {
+      // Checked inside the transaction (row locked) so two quick confirms can't slip past the limit together.
+      const have = existing ? (await t.one(`SELECT qty FROM order_items WHERE id=$1 FOR UPDATE`, [existing.id])).qty : 0;
+      if (have + qty > maxQty) throw new QtyLimitError(have, maxQty); // rolls back, nothing is saved
+    }
     if (existing) await t.q(`UPDATE order_items SET qty=qty+$1 WHERE id=$2`, [qty, existing.id]);
     else await t.q(`INSERT INTO order_items (order_id, product_id, request, qty) VALUES ($1,$2,$3,$4)`, [order.id, productId || null, request, qty]);
     return order.id;
