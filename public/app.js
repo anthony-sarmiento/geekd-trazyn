@@ -84,7 +84,7 @@ function picker(container, { placeholder = 'Search catalog…', allowFree = true
 }
 
 // ---------- tabs ----------
-const views = { current: loadCurrent, catalog: loadCatalog, archive: loadArchive };
+const views = { current: loadCurrent, catalog: loadCatalog, archive: loadArchive, activity: () => loadActivity() };
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
   for (const v of Object.keys(views)) $(`#view-${v}`).classList.toggle('hidden', v !== t.dataset.view);
@@ -149,6 +149,7 @@ function renderCurrent() {
   const { batch, orders, store, bot, productCount, recent } = state;
   const online = bot.startsWith('online');
   $('#botStatus').textContent = `Bot ${bot}`;
+  $('#me').textContent = state.me ? `${state.me} · ` : '';
   $('#botDot').classList.toggle('on', online);
   $('#roBot').innerHTML = `<span class="${online ? 'ok' : 'bad'}">${esc(bot)}</span>`;
   $('#roCatalog').textContent = `${productCount.toLocaleString()} products`;
@@ -441,6 +442,28 @@ They'll also disappear from that order's documents. This can't be undone.`)) ret
     toast(`${r.sent} customer(s) pinged${r.sent && !r.bot.startsWith('online') ? ' (queued until the bot is online)' : ''}`);
   }
 }));
+
+// ---------- activity log ----------
+let actOldest = null;
+async function loadActivity(more = false) {
+  const params = new URLSearchParams({ limit: 100 });
+  if ($('#actSource').value) params.set('source', $('#actSource').value);
+  if ($('#actSearch').value.trim()) params.set('q', $('#actSearch').value.trim());
+  if (more && actOldest) params.set('before', actOldest);
+  const rows = await api('GET', `/api/activity?${params}`);
+  const html = rows.map(r => `<tr>
+    <td class="when" title="${esc(new Date(r.at).toLocaleString())}">${esc(new Date(r.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td>
+    <td><span class="tag ${r.source === 'discord' ? 'src-discord' : 'src-site'}">${r.source === 'discord' ? 'Discord' : 'Staff'}</span> ${esc(r.actor)}</td>
+    <td>${esc(r.action)}</td></tr>`).join('');
+  if (more) $('#activity').insertAdjacentHTML('beforeend', html);
+  else $('#activity').innerHTML = html || '<tr><td colspan="3" class="empty">Nothing logged yet.</td></tr>';
+  if (rows.length) actOldest = rows[rows.length - 1].id;
+  $('#actMore').classList.toggle('hidden', rows.length < 100);
+}
+let actTimer;
+$('#actSearch').addEventListener('input', () => { clearTimeout(actTimer); actTimer = setTimeout(run(() => loadActivity()), 300); });
+$('#actSource').addEventListener('change', run(() => loadActivity()));
+$('#actMore').addEventListener('click', run(() => loadActivity(true)));
 
 run(loadCurrent)();
 // Keep the view fresh as Discord orders arrive.

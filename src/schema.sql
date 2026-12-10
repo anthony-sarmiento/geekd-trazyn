@@ -144,3 +144,14 @@ ALTER TABLE order_log     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pending_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE login_failures ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rate_limits   ENABLE ROW LEVEL SECURITY;
+
+-- v5: activity log — who did what, from the website (staff, by the name they logged in with) or Discord (customers).
+CREATE TABLE IF NOT EXISTS activity (
+  id     BIGSERIAL PRIMARY KEY,
+  at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actor  TEXT NOT NULL,
+  source TEXT NOT NULL,          -- 'site' or 'discord'
+  action TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_activity_at ON activity (at DESC);
+ALTER TABLE activity ENABLE ROW LEVEL SECURITY;

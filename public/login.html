@@ -11,7 +11,9 @@
     .gate { width: min(380px, 92vw); text-align: center; }
     .gate img { width: 90px; filter: drop-shadow(0 0 14px var(--gauss-glow)); animation: pulse 3s infinite; }
     .gate h1 { color: var(--gauss); font-size: 1.3rem; text-shadow: 0 0 14px var(--gauss-glow); margin: .8rem 0 .2rem; }
-    .gate input { width: 100%; margin: 1.2rem 0 .8rem; text-align: center; }
+    .gate input { width: 100%; margin: .8rem 0 0; text-align: center; }
+    .gate input:first-of-type { margin-top: 1.2rem; }
+    .gate .bad { margin: .6rem 0; }
     .gate button { width: 100%; padding: .7rem; }
     .bad { color: var(--danger); min-height: 1.2em; }
     .code-prompt { font-family: 'Orbitron', sans-serif; letter-spacing: .25em; color: var(--metal); font-size: .75rem; }
@@ -22,7 +24,8 @@
     <img src="/favicon.svg" alt="">
     <h1>CANOPTEK WRAITH</h1>
     <div class="hint code-prompt">STATE YOUR ACCESS CODE</div>
-    <input type="password" name="password" placeholder="Password" autofocus required>
+    <input type="text" name="name" id="name" placeholder="Your name" maxlength="40" autocomplete="name" required>
+    <input type="password" name="password" placeholder="Password" required>
     <div class="bad" id="bad"></div>
     <button class="primary">Awaken</button>
   </form>

@@ -4,7 +4,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { q, one, tx, openBatch, ordersWhere, storeLinesForBatch, searchProducts, addCustomerItem, invalidateCatalog } from './db.js';
+import { q, one, tx, openBatch, ordersWhere, storeLinesForBatch, searchProducts, addCustomerItem, invalidateCatalog, logActivity } from './db.js';
 import { importCsv } from './catalog.js';
 import { customerName, mdSafe } from './names.js';
 import { handleInteraction, verifySignature, later } from './interactions.js';
@@ -25,12 +25,15 @@ function readCookie(req, name) {
   const m = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(name + '='));
   return m ? decodeURIComponent(m.slice(name.length + 1)) : null;
 }
-function isAuthed(req) {
-  if (!process.env.ADMIN_PASSWORD) return !process.env.VERCEL; // never run open on the internet
-  const [exp, sig] = (readCookie(req, COOKIE) || '').split('.');
-  if (!exp || !sig) return false;
-  const expected = Buffer.from(sign(exp)), given = Buffer.from(sig);
-  return given.length === expected.length && crypto.timingSafeEqual(given, expected) && Number(exp) > Date.now();
+// The cookie is "expiry.name.signature": the name staff typed at login, so the activity log can say who did what.
+// Returns that name if the session is valid, otherwise null.
+function sessionName(req) {
+  if (!process.env.ADMIN_PASSWORD) return process.env.VERCEL ? null : 'Local'; // never run open on the internet
+  const [exp, name, sig] = (readCookie(req, COOKIE) || '').split('.');
+  if (!exp || !name || !sig) return null;
+  const expected = Buffer.from(sign(`${exp}.${name}`)), given = Buffer.from(sig);
+  const ok = given.length === expected.length && crypto.timingSafeEqual(given, expected) && Number(exp) > Date.now();
+  return ok ? Buffer.from(name, 'base64url').toString('utf8') : null;
 }
 function passwordOk(given) {
   const a = Buffer.from(String(given || '')), b = Buffer.from(process.env.ADMIN_PASSWORD || '');
@@ -39,6 +42,14 @@ function passwordOk(given) {
 
 const int = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
 const num = v => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+const log = (req, action) => logActivity(req.actor, 'site', action);
+const money = v => (v == null ? 'no price' : `$${Number(v).toFixed(2)}`);
+const STATUS_WORDS = { requested: 'Requested', ordered: 'Ordered', arrived: 'Arrived', picked_up: 'Picked up' };
+// An order line with who it belongs to, for log messages.
+const itemInfo = id => one(`SELECT i.*, o.irl_name, COALESCE(p.name, i.request) AS label
+  FROM order_items i JOIN orders o ON o.id = i.order_id LEFT JOIN products p ON p.id = i.product_id WHERE i.id=$1`, [id]);
+const storeInfo = id => one(`SELECT s.*, COALESCE(p.name, s.request) AS label FROM store_lines s
+  LEFT JOIN products p ON p.id = s.product_id WHERE s.id=$1`, [id]);
 const productById = id => (id ? one(`SELECT * FROM products WHERE id=$1`, [int(id)]) : null);
 
 async function botStatus() {
@@ -111,17 +122,22 @@ app.post('/login', express.urlencoded({ extended: false }), async (req, res) => 
     await q(`DELETE FROM login_failures WHERE at < now() - interval '1 day'`);
     return res.redirect('/login?bad=1');
   }
+  const who = String(req.body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (!who) return res.redirect('/login?noname=1');
   await q(`DELETE FROM login_failures WHERE ip=$1`, [ip]);
   const exp = String(Date.now() + 30 * 24 * 3600 * 1000);
+  const value = `${exp}.${Buffer.from(who).toString('base64url')}`;
   const secure = process.env.VERCEL ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${COOKIE}=${exp}.${sign(exp)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 24 * 3600}${secure}`);
+  res.setHeader('Set-Cookie', `${COOKIE}=${value}.${sign(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 24 * 3600}${secure}`);
+  await logActivity(who, 'site', 'Logged in');
   res.redirect('/');
 });
 app.get('/logout', (req, res) => { res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; Max-Age=0`); res.redirect('/login'); });
 
 app.use(express.static(ASSETS)); // locally; on Vercel these are served before the app is reached
 app.use((req, res, next) => {
-  if (isAuthed(req)) return next();
+  req.actor = sessionName(req);
+  if (req.actor) return next();
   if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Not logged in' });
   res.redirect('/login');
 });
@@ -156,7 +172,7 @@ app.get('/api/state', async (req, res) => {
   for (const s of store) {
     if (!s.product_id) s.suggestions = (await searchProducts(s.request, 3)).map(p => ({ id: p.id, name: p.name, code: p.code, price: p.price }));
   }
-  res.json({ batch, orders, store, bot, productCount: count.n, recent });
+  res.json({ batch, orders, store, bot, productCount: count.n, recent, me: req.actor });
 });
 
 // ---- catalog ----
@@ -169,24 +185,39 @@ app.post('/api/products', async (req, res) => {
   const r = await one(`INSERT INTO products (name, code, price, category) VALUES ($1,$2,$3,$4) RETURNING id`,
     [name.trim(), code?.trim() || null, num(price), category?.trim() || null]);
   invalidateCatalog();
+  await log(req, `Added product ${name.trim()} (${money(num(price))})`);
   res.json(r);
 });
 app.put('/api/products/:id', async (req, res) => {
   const { name, code, price, category } = req.body;
   if (!name?.trim()) return res.status(400).json({ error: 'Name is required' });
+  const old = await productById(req.params.id);
+  if (!old) return res.status(404).json({ error: 'No such product' });
   await q(`UPDATE products SET name=$1, code=$2, price=$3, category=$4 WHERE id=$5`,
-    [name.trim(), code?.trim() || null, num(price), category?.trim() || null, int(req.params.id)]);
+    [name.trim(), code?.trim() || null, num(price), category?.trim() || null, old.id]);
   invalidateCatalog();
+  const changes = [];
+  if (old.name !== name.trim()) changes.push(`renamed to ${name.trim()}`);
+  if (Number(old.price) !== Number(num(price)) || (old.price == null) !== (num(price) == null)) changes.push(`price ${money(old.price)} → ${money(num(price))}`);
+  if ((old.code || null) !== (code?.trim() || null)) changes.push(`code ${old.code || 'none'} → ${code?.trim() || 'none'}`);
+  if ((old.category || null) !== (category?.trim() || null)) changes.push(`category ${old.category || 'none'} → ${category?.trim() || 'none'}`);
+  if (changes.length) await log(req, `Edited product ${old.name}: ${changes.join(', ')}`);
   res.json({ ok: true });
 });
 app.delete('/api/products/:id', async (req, res) => {
   // Soft-delete so past orders keep their names and prices.
-  await q(`UPDATE products SET active=FALSE WHERE id=$1`, [int(req.params.id)]);
+  const p = await one(`UPDATE products SET active=FALSE WHERE id=$1 AND active RETURNING name`, [int(req.params.id)]);
   invalidateCatalog();
+  if (p) await log(req, `Removed product ${p.name} from the catalog`);
   res.json({ ok: true });
 });
 app.post('/api/products/import', async (req, res) => {
-  try { const r = await importCsv(typeof req.body === 'string' ? req.body : req.body.csv); invalidateCatalog(); res.json(r); }
+  try {
+    const r = await importCsv(typeof req.body === 'string' ? req.body : req.body.csv);
+    invalidateCatalog();
+    await log(req, `Imported the catalog spreadsheet: ${r.added} new, ${r.updated} updated, ${r.hidden || 0} hidden`);
+    res.json(r);
+  }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -200,6 +231,7 @@ app.post('/api/orders', async (req, res) => {
   // Hand-entered orders are keyed by handle (or name) so adding twice for the same person merges.
   const key = `manual:${(discord_handle?.trim() || irl_name.trim()).toLowerCase()}`;
   const id = await addCustomerItem({ irlName: irl_name.trim(), handle: discord_handle?.trim(), discordId: key, productId: p?.id, request: what, qty: Math.max(1, int(qty) || 1) });
+  await log(req, `Added ${what} ×${Math.max(1, int(qty) || 1)} for ${irl_name.trim()}`);
   res.json({ id });
 });
 app.put('/api/orders/:id', async (req, res) => {
@@ -209,29 +241,44 @@ app.put('/api/orders/:id', async (req, res) => {
   if (!['requested', 'ordered', 'arrived', 'picked_up'].includes(b.status)) return res.status(400).json({ error: 'Bad status' });
   await q(`UPDATE orders SET irl_name=$1, discord_handle=$2, prepaid=$3, status=$4, notes=$5 WHERE id=$6`,
     [b.irl_name, b.discord_handle, !!b.prepaid, b.status, b.notes ?? null, o.id]);
+  const changes = [];
+  if (b.irl_name !== o.irl_name) changes.push(`name → ${b.irl_name}`);
+  if ((b.discord_handle || '') !== (o.discord_handle || '')) changes.push(`Discord → ${b.discord_handle || 'none'}`);
+  if (!!b.prepaid !== !!o.prepaid) changes.push(b.prepaid ? 'marked prepaid' : 'unmarked prepaid');
+  if (b.status !== o.status) changes.push(`status ${STATUS_WORDS[o.status]} → ${STATUS_WORDS[b.status]}`);
+  if ((b.notes ?? '') !== (o.notes ?? '')) changes.push(b.notes ? `notes: "${String(b.notes).slice(0, 120)}"` : 'cleared notes');
+  if (changes.length) await log(req, `Edited ${o.irl_name}'s order: ${changes.join(', ')}`);
   res.json({ ok: true });
 });
 app.delete('/api/orders/:id', async (req, res) => {
   const id = int(req.params.id);
-  await tx(async t => {
+  const gone = await tx(async t => {
     await t.q(`DELETE FROM outbox WHERE order_id=$1 AND status <> 'pending'`, [id]);
-    await t.q(`DELETE FROM orders WHERE id=$1`, [id]); // items go with it (ON DELETE CASCADE)
+    return t.one(`DELETE FROM orders WHERE id=$1 RETURNING irl_name, batch_id`, [id]); // items go with it (ON DELETE CASCADE)
   });
+  if (gone) await log(req, `Deleted ${gone.irl_name}'s order (order #${gone.batch_id})`);
   res.json({ ok: true });
 });
 app.put('/api/items/:id', async (req, res) => {
-  const it = await one(`SELECT * FROM order_items WHERE id=$1`, [int(req.params.id)]);
+  const it = await itemInfo(int(req.params.id));
   if (!it) return res.status(404).json({ error: 'No such item' });
-  const qty = req.body.qty !== undefined ? int(req.body.qty) : it.qty;
+  const qty = Math.max(1, (req.body.qty !== undefined ? int(req.body.qty) : it.qty) || 1);
   const pid = req.body.product_id !== undefined ? int(req.body.product_id) : it.product_id;
-  await q(`UPDATE order_items SET qty=$1, product_id=$2 WHERE id=$3`, [Math.max(1, qty || 1), pid, it.id]);
+  await q(`UPDATE order_items SET qty=$1, product_id=$2 WHERE id=$3`, [qty, pid, it.id]);
+  if (qty !== it.qty) await log(req, `Changed ${it.irl_name}'s ${it.label} from ×${it.qty} to ×${qty}`);
+  if (pid !== it.product_id) {
+    const p = pid && await productById(pid);
+    await log(req, p ? `Matched ${it.irl_name}'s "${it.request}" to ${p.name}` : `Unmatched ${it.irl_name}'s ${it.label}`);
+  }
   res.json({ ok: true });
 });
 app.delete('/api/items/:id', async (req, res) => {
+  const info = await itemInfo(int(req.params.id));
   await tx(async t => {
     const it = await t.one(`DELETE FROM order_items WHERE id=$1 RETURNING order_id`, [int(req.params.id)]);
     if (it) await t.q(`DELETE FROM orders o WHERE o.id=$1 AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_id=o.id)`, [it.order_id]);
   });
+  if (info) await log(req, `Removed ${info.label} ×${info.qty} from ${info.irl_name}'s order`);
   res.json({ ok: true });
 });
 // ---- out of stock ----
@@ -266,6 +313,10 @@ app.post('/api/items/:id/out-of-stock', async (req, res) => {
   });
   // Send now (not in the background) so the page can say straight away whether Discord accepted it.
   const dm = message ? await sendNow(it.order_id) : {};
+  if (outOfStock !== !!it.out_of_stock) {
+    const how = !message ? '' : dm.dmFailed ? ' (DM failed)' : dm.dmChannel ? ' (posted in channel)' : ' (DM sent)';
+    await log(req, `Marked ${it.irl_name}'s ${it.product_name || it.request} ${outOfStock ? 'out of stock' : 'back in stock'}${how}`);
+  }
   res.json({ ok: true, notified: !!message, ...dm, tone, bot: message ? await botStatus() : undefined, manual: !fromDiscord });
 });
 
@@ -279,18 +330,26 @@ app.post('/api/store', async (req, res) => {
   const existing = p && await one(`SELECT id FROM store_lines WHERE batch_id=$1 AND product_id=$2`, [batch.id, p.id]);
   if (existing) await q(`UPDATE store_lines SET qty=qty+$1 WHERE id=$2`, [n, existing.id]);
   else await q(`INSERT INTO store_lines (batch_id, product_id, request, qty) VALUES ($1,$2,$3,$4)`, [batch.id, p?.id ?? null, p?.name || request.trim(), n]);
+  await log(req, `Added ${p?.name || request.trim()} ×${n} to the store shelf order`);
   res.json({ ok: true });
 });
 app.put('/api/store/:id', async (req, res) => {
-  const s = await one(`SELECT * FROM store_lines WHERE id=$1`, [int(req.params.id)]);
+  const s = await storeInfo(int(req.params.id));
   if (!s) return res.status(404).json({ error: 'No such line' });
-  const qty = req.body.qty !== undefined ? int(req.body.qty) : s.qty;
+  const qty = Math.max(1, (req.body.qty !== undefined ? int(req.body.qty) : s.qty) || 1);
   const pid = req.body.product_id !== undefined ? int(req.body.product_id) : s.product_id;
-  await q(`UPDATE store_lines SET qty=$1, product_id=$2 WHERE id=$3`, [Math.max(1, qty || 1), pid, s.id]);
+  await q(`UPDATE store_lines SET qty=$1, product_id=$2 WHERE id=$3`, [qty, pid, s.id]);
+  if (qty !== s.qty) await log(req, `Changed store shelf ${s.label} from ×${s.qty} to ×${qty}`);
+  if (pid !== s.product_id) {
+    const p = pid && await productById(pid);
+    await log(req, p ? `Matched store shelf "${s.request}" to ${p.name}` : `Unmatched store shelf ${s.label}`);
+  }
   res.json({ ok: true });
 });
 app.delete('/api/store/:id', async (req, res) => {
+  const s = await storeInfo(int(req.params.id));
   await q(`DELETE FROM store_lines WHERE id=$1`, [int(req.params.id)]);
+  if (s) await log(req, `Removed ${s.label} ×${s.qty} from the store shelf order`);
   res.json({ ok: true });
 });
 
@@ -335,6 +394,7 @@ app.post('/api/batch/submit', async (req, res) => {
   });
   await openBatch();
   if (notified) later(() => deliverOutbox(100));
+  await log(req, `Sealed order #${batch.id}${carried ? ` (${carried} out-of-stock item${carried === 1 ? '' : 's'} carried to the next order)` : ''}`);
   res.json({ submitted: batch.id, carried, notified, bot: notified ? await botStatus() : undefined });
 });
 app.get('/api/batches', async (req, res) => {
@@ -355,6 +415,7 @@ app.delete('/api/batches/:id', async (req, res) => {
     await t.q(`DELETE FROM store_lines WHERE batch_id=$1`, [id]);
     await t.q(`DELETE FROM batches WHERE id=$1`, [id]);
   });
+  await log(req, `Deleted sealed order #${id} from the archive`);
   res.json({ ok: true });
 });
 app.get('/api/batches/:id/orders', async (req, res) => {
@@ -367,6 +428,8 @@ app.post('/api/outbox/:id/resend', async (req, res) => {
   if (!m) return res.status(404).json({ error: 'That DM is not waiting to be resent.' });
   await deliverOutbox();
   const after = await one(`SELECT status, error FROM outbox WHERE id=$1`, [int(req.params.id)]);
+  const o = await one(`SELECT irl_name FROM orders WHERE id=$1`, [m.order_id]);
+  await log(req, `Resent a DM to ${o?.irl_name || 'a customer'} (${after.status === 'sent' ? 'delivered' : after.status === 'channel' ? 'posted in channel' : 'failed again'})`);
   res.json({ ok: after.status === 'sent', channel: after.status === 'channel', status: after.status, error: after.error, bot: await botStatus() });
 });
 
@@ -389,7 +452,10 @@ app.post('/api/orders/:id/arrived', async (req, res) => {
   const id = int(req.params.id);
   const r = await pingArrived(id);
   if (r.error) return res.status(400).json(r);
-  res.json({ ...r, ...(await sendNow(id)), bot: await botStatus() });
+  const dm = await sendNow(id);
+  const o = await one(`SELECT irl_name FROM orders WHERE id=$1`, [id]);
+  await log(req, `Told ${o?.irl_name} their order arrived${dm.dmFailed ? ' (DM failed)' : dm.dmChannel ? ' (posted in channel)' : ''}`);
+  res.json({ ...r, ...dm, bot: await botStatus() });
 });
 app.post('/api/batches/:id/arrived', async (req, res) => {
   // Ping everyone on a sealed order who hasn't been told yet.
@@ -397,8 +463,24 @@ app.post('/api/batches/:id/arrived', async (req, res) => {
   let sent = 0;
   for (const o of orders) if ((await pingArrived(o.id)).ok) sent++;
   if (sent) later(() => deliverOutbox(100));
+  if (sent) await log(req, `Told ${sent} customer${sent === 1 ? '' : 's'} on order #${int(req.params.id)} their order arrived`);
   res.json({ ok: true, sent, bot: await botStatus() });
 });
+// ---- activity log ----
+app.get('/api/activity', async (req, res) => {
+  const limit = Math.min(int(req.query.limit) || 100, 500);
+  const before = int(req.query.before);
+  const source = ['site', 'discord'].includes(req.query.source) ? req.query.source : null;
+  const text = String(req.query.q || '').trim().slice(0, 100);
+  const params = [limit];
+  const where = [];
+  if (before) { params.push(before); where.push(`id < $${params.length}`); }
+  if (source) { params.push(source); where.push(`source = $${params.length}`); }
+  if (text) { params.push(`%${text.replace(/[\\%_]/g, '\\$&')}%`); where.push(`(actor ILIKE $${params.length} OR action ILIKE $${params.length})`); }
+  res.json(await q(`SELECT id, at, actor, source, action FROM activity ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY id DESC LIMIT $1`, params));
+});
+
 // ---- documents ----
 const docRoute = fn => async (req, res) => {
   const batchId = req.params.batch === 'current' ? (await openBatch()).id : int(req.params.batch);
@@ -409,11 +491,6 @@ const docRoute = fn => async (req, res) => {
 app.get('/docs/:batch/owner', docRoute(ownerDoc));
 app.get('/docs/:batch/distributor', docRoute(distributorDoc));
 app.get('/docs/:batch/staff', docRoute(staffDoc));
-
-app.use((err, req, res, next) => {
-  console.error('[web]', err);
-  res.status(500).json({ error: err.message });
-});
 
 // Never leak internals (SQL, stack traces) to the browser.
 app.use((err, req, res, next) => {

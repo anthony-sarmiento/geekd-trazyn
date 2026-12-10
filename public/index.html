@@ -17,8 +17,9 @@
     <button class="tab active" data-view="current">Current Order</button>
     <button class="tab" data-view="catalog">Catalog</button>
     <button class="tab" data-view="archive">Archive</button>
+    <button class="tab" data-view="activity">Activity</button>
   </nav>
-  <div class="status"><span class="dot" id="botDot"></span><span id="botStatus">…</span> · <a href="/logout">Log out</a></div>
+  <div class="status"><span class="dot" id="botDot"></span><span id="botStatus">…</span> · <span id="me"></span><a href="/logout">Log out</a></div>
 </header>
 
 <main>
@@ -130,6 +131,21 @@
     <div class="panel">
       <div class="panel-head"><h2>Sealed Orders</h2><span class="spacer"></span><span class="hint">When a shipment lands, ping each customer (or everyone at once) that it has arrived.</span></div>
       <div id="archive"></div>
+    </div>
+  </section>
+
+  <!-- ================= ACTIVITY ================= -->
+  <section id="view-activity" class="hidden">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Activity Log</h2><span class="hint">Who did what — staff on this site (by the name they logged in with) and customers on Discord.</span><span class="spacer"></span>
+        <select id="actSource"><option value="">Everything</option><option value="site">Staff (site)</option><option value="discord">Customers (Discord)</option></select>
+        <input id="actSearch" placeholder="Search names or actions…" style="min-width:240px">
+      </div>
+      <div class="table-wrap tall">
+        <table class="req activity"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody id="activity"></tbody></table>
+      </div>
+      <div class="row" style="margin-top:.6rem"><button id="actMore" class="hidden">Show older</button></div>
     </div>
   </section>
 </main>

@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import {
-  q, one, openBatch, searchProducts, addCustomerItem, QtyLimitError, rememberCustomer, itemsForOrder,
+  q, one, openBatch, searchProducts, addCustomerItem, QtyLimitError, rememberCustomer, itemsForOrder, logActivity,
 } from './db.js';
 import { customerName, mdSafe } from './names.js';
 import { editOriginal, deliverOutbox, GREEN, AMBER } from './discord.js';
@@ -78,6 +78,7 @@ export function later(fn) {
 
 // ---------- helpers ----------
 const userOf = i => i.member?.user ?? i.user;
+const who = (name, user) => (name ? `${name} (@${user.username})` : `@${user.username}`);
 const isStaff = i => { try { return (BigInt(i.member?.permissions ?? 0) & MANAGE_GUILD) !== 0n; } catch { return false; } };
 const opt = (i, name) => i.data.options?.find(o => o.name === name)?.value;
 const reply = (content, extra = {}) => ({ type: R.MESSAGE, data: { content, flags: EPHEMERAL, ...extra } });
@@ -264,6 +265,7 @@ async function onCommand(i) {
       const item = order?.items.find(it => String(it.id) === String(opt(i, 'item')));
       if (!item) return editOriginal(i.token, done("That item isn't in your current request (it may already have been ordered — ask staff)."));
       await q(`DELETE FROM order_items WHERE id=$1`, [item.id]);
+      await logActivity(who(order.irl_name, user), 'discord', `Cancelled ${item.product_name || item.request} ×${item.qty}`);
       order.items = order.items.filter(it => it.id !== item.id);
       if (!order.items.length) await q(`DELETE FROM orders WHERE id=$1`, [order.id]);
       await editOriginal(i.token, { content: `Removed **${itemName(item)}**.`, embeds: order.items.length ? [orderEmbed(order, '⟁ Your pending request')] : [] });
@@ -277,6 +279,7 @@ async function onCommand(i) {
       await rememberCustomer(user.id, name, user.username, i.channel_id);
       const batch = await openBatch();
       await q(`UPDATE orders SET irl_name=$1 WHERE batch_id=$2 AND discord_id=$3`, [name, batch.id, user.id]);
+      await logActivity(who(name, user), 'discord', `Set pickup name to ${name}`);
       await editOriginal(i.token, done(`Pickup name set to **${name}**.`));
     });
     return { type: R.DEFER, data: { flags: EPHEMERAL } };
@@ -348,6 +351,7 @@ async function onComponent(i) {
         throw e;
       }
       await q(`INSERT INTO order_log (discord_id) VALUES ($1)`, [user.id]);
+      await logActivity(who(p.irlName, user), 'discord', `Ordered ${p.product?.name ?? `"${p.typed}" (not matched)`} ×${p.qty}`);
       const [used, order] = await Promise.all([requestsToday(user.id), currentOrderFor(user.id)]);
       const embed = orderEmbed(order, '⟁ Request logged in the archive',
         p.staff ? undefined : `Pickup name: ${order.irl_name} • ${used}/${DAILY_LIMIT} requests used today`);

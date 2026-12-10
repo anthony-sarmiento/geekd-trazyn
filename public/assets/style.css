@@ -251,3 +251,9 @@ button.seal { width: 100%; padding: .7rem; margin-top: .3rem; }
 /* ---- archive deletes ---- */
 button.danger { color: #ff8a95; }
 button.danger:hover { border-color: #ff4a5a; color: #ff4a5a; background: rgba(255,74,90,.1); }
+
+/* activity log */
+.tag.src-site { color: var(--gauss); }
+.tag.src-discord { color: #8fa1ff; }
+table.activity td.when { white-space: nowrap; color: var(--metal); width: 1%; }
+table.activity td:nth-child(2) { white-space: nowrap; width: 1%; }

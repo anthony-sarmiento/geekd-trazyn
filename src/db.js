@@ -129,3 +129,12 @@ export const rememberCustomer = (discordId, irlName, handle, channelId = null) =
 [discordId, irlName, handle, channelId]);
 
 export const getCustomer = discordId => one(`SELECT * FROM customers WHERE discord_id=$1`, [discordId]);
+
+/** Record something in the activity log. Never lets a logging problem break the action itself. */
+export async function logActivity(actor, source, action) {
+  try {
+    await q(`INSERT INTO activity (actor, source, action) VALUES ($1,$2,$3)`,
+      [String(actor || 'Unknown').slice(0, 80), source, String(action).slice(0, 500)]);
+    if (Math.random() < 0.02) await q(`DELETE FROM activity WHERE at < now() - interval '2 years'`);
+  } catch (e) { console.error('[activity]', e.message); }
+}
